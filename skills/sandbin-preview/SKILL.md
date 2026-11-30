@@ -1,6 +1,6 @@
 ---
 name: Sandbin preview
-description: Upload files or whole folders to the sandbin server at {{.Base}} so a human can open preview URLs; use when asked to publish or preview HTML pages, ANSI output or prototype files.
+description: Upload files or whole folders to the sandbin server at {{.Base}} so a human can open preview URLs; use when asked to publish or preview HTML pages, markdown, ANSI output or prototype files.
 ---
 
 # Sandbin preview
@@ -63,7 +63,16 @@ make 2>&1 | "$SKILL/sandbin-client" upload --name build.ansi
 # created {{.Base}}/<bin>/hello.tar.gz
 ```
 
-Piped stdin needs `--name` to say what it uploads; a `.md` or `.ansi` file comes back as a rendered HTML preview page, and `?raw=1` on its URL answers the stored bytes. `--no-extract` stores archive-shaped bodies as one file instead of unpacking them.
+Piped stdin needs `--name` to say what it uploads; `--no-extract` stores archive-shaped bodies as one file instead of unpacking them.
+
+## Preview pages: what a human sees at a file URL
+
+`.html` files serve exactly as uploaded. Two extensions come back rendered: a `.md` URL answers
+a page with the markdown rendered to HTML, and a `.ansi` URL answers one with its terminal
+colors painted. Each carries a `Download` button, and the markdown page also carries a `View
+Raw` button that swaps the rendered page for the markdown source (the same button swaps back).
+Appending `?raw=1` to such a URL answers the stored bytes untouched — one request for what the
+Download button does. Hand the human the plain URL; they switch views on the page itself.
 
 ## Deleting files and folders
 
