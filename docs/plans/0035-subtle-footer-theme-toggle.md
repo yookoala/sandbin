@@ -124,3 +124,26 @@ the five `url(#…)` mask/clip references, all covered by the two replacements.)
 carries a small muted toggle, clicking cycles the footer icon monitor → sun → moon, the logo swaps
 between the calibrated twins with intact window cutouts, and the toggle chip is never a light-grey
 box in dark mode.
+
+## Verification
+
+- `go test ./...` green (all packages), `go vet` clean.
+- Reviewer subagent: no blocking findings. Implementer deviations both upheld: an extra rule
+  hides `.theme-auto` once a choice is set (the plan's own rules left the monitor stacked with
+  the sun/moon), and the footer-toggle checks search from the footer opener because brandCSS
+  itself names `theme-toggle` in the `<head>`.
+- Found by live-browser verification beyond the plan:
+  - F1 (pre-existing): `.icon-link svg{display:block}` outranked the plain-class hide rules,
+    so every toggle showed all its icons at once. The hide rule became `svg.theme-sun,
+    svg.theme-moon` (equal specificity, later in the sheet); browser check now shows exactly
+    one icon per state — monitor in auto, sun in light, moon in dark.
+  - F2 (reviewer nit): at a 360px viewport the centered footer text ran under the toggle
+    (text edge 344 vs button left 318). `.site-footer` padding is now `1.2rem 2rem 0 1rem`;
+    re-measured 282.7 vs 318.4, clear.
+- Browser proof (chromium, landing + docs, 360px and desktop): cycle auto→light→dark→auto with
+  localStorage persistence; old stored "light"/"dark" still resolve; dark logo twin renders with
+  intact browser-window cutouts, matching the dark SVG alone; no light-grey UA button chip in
+  dark mode; footer toggle on landing, docs, and 404 shells; no toggle left in the top nav
+  (negative assertions added to both suites after review).
+- Cleanup: scratch servers on ports 8894–8899 stopped and refusing; stray `front.html` and
+  `.page-head` droppings removed from the repo root.
