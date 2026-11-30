@@ -251,7 +251,7 @@ func TestDocsPagesFillTheViewportAndEndInFooter(t *testing.T) {
 			"display:flex;flex-direction:column;box-sizing:border-box;min-height:100vh",
 			"main{flex:1 0 auto}",
 			".site-footer{margin-top:auto;padding:1.2rem 2rem 0 1rem;border-top:1px solid var(--sb-border);color:var(--sb-muted);font-size:0.85rem;text-align:center;position:relative}",
-			"</header>\n<main>\n",
+			"</header>\n<nav class=\"breadcrumb\" aria-label=\"Breadcrumb\"><a href=\"/\">Home</a> › <a href=\"/docs\">Documentations</a></nav>\n<main>\n",
 			footer,
 			"</script>\n</body>\n</html>\n",
 		} {
@@ -861,6 +861,9 @@ func TestNotFoundPagesCarryTheDocsShellAndTheme(t *testing.T) {
 		if strings.Contains(body, "{{") {
 			t.Errorf("the 404 page carrying %q holds a template token:\n%s", c.message, body)
 		}
+		if strings.Contains(body, "<nav class=\"breadcrumb\"") {
+			t.Errorf("the 404 page carrying %q carries a docs breadcrumb it does not belong under:\n%s", c.message, body)
+		}
 	}
 }
 
@@ -956,7 +959,7 @@ func TestDocsRoutesDoNotShadowBins(t *testing.T) {
 func fixtureDocPage(t *testing.T, markdown string) hostedPage {
 	t.Helper()
 	title, body := renderUsageDoc([]byte(markdown))
-	pageHTML := docShell(title, body)
+	pageHTML := docShell(title, body, docsBreadcrumb)
 	return hostedPage{title: title, html: pageHTML, tmpl: parseDocTemplate("usage doc fixture ("+t.Name()+")", pageHTML)}
 }
 

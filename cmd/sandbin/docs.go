@@ -99,7 +99,7 @@ func buildDocsPages() map[string]hostedPage {
 			panic("read the embedded usage doc " + name + ": " + err.Error())
 		}
 		title, body := renderUsageDoc(raw)
-		pageHTML := docShell(title, body)
+		pageHTML := docShell(title, body, docsBreadcrumb)
 		pages[page] = hostedPage{title: title, html: pageHTML, tmpl: parseDocTemplate("usage doc "+name, pageHTML)}
 	}
 	for _, set := range docSets {
@@ -143,18 +143,18 @@ func buildDocsHub() hostedPage {
 		}
 		b.WriteString("</ul>\n")
 	}
-	pageHTML := docShell("Sandbin usage docs", b.String())
+	pageHTML := docShell("Sandbin usage docs", b.String(), docsBreadcrumb)
 	return hostedPage{title: "Sandbin usage docs", html: pageHTML, tmpl: parseDocTemplate("docs hub", pageHTML)}
 }
 
 // notFoundPage builds one of the pretty 404 pages: the same branded shell as the docs pages —
-// brandCSS, the theme script, the toggle, the logo twins, the footer — carrying a 404 heading
-// and the cause named by the message.
+// brandCSS, the theme script, the footer toggle, the logo twins, the breadcrumb, and the
+// footer — carrying a 404 heading and the cause named by the message.
 func notFoundPage(message string) hostedPage {
 	body := "<h1>404 Not Found</h1>\n" +
 		"<p class=\"tagline\">" + message + "</p>\n" +
 		"<p><a href=\"/\">Back to the home page</a></p>\n"
-	pageHTML := docShell("404 Not Found", body)
+	pageHTML := docShell("404 Not Found", body, "")
 	return hostedPage{title: "404 Not Found", html: pageHTML, tmpl: parseDocTemplate("404 page", pageHTML)}
 }
 
@@ -302,6 +302,9 @@ font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;line-height:1.55;
 display:flex;flex-direction:column;box-sizing:border-box;min-height:100vh}
 main{flex:1 0 auto}
 .site-footer{margin-top:auto;padding:1.2rem 2rem 0 1rem;border-top:1px solid var(--sb-border);color:var(--sb-muted);font-size:0.85rem;text-align:center;position:relative}
+.breadcrumb{font-size:0.85rem;color:var(--sb-muted);margin:0 0 1.4rem}
+.breadcrumb a{text-decoration:none}
+.breadcrumb a:hover,.breadcrumb a:focus-visible{text-decoration:underline}
 h1,h2,h3,h4,h5,h6{font-family: 'Poetsen One', sans-serif;color:var(--sandbin-purple);line-height:1.2}
 h1{font-size:1.9rem;margin:0 0 0.4em}
 h2{font-size:1.35rem;margin:1.6em 0 0.4em}
@@ -472,8 +475,13 @@ const docCopyJS = `<script>
 // docShell wraps one rendered body in the branded page: the logo, the icon nav — home, docs,
 // and the fixed GitHub door — then the body inside a <main> that fills the viewport, then the
 // powered-by footer naming this build's version and carrying the theme toggle at its
-// right-most corner.
-func docShell(title, bodyHTML string) string {
+// docsBreadcrumb is the line every docs page puts under the header bar: Home and
+// Documentations, both live links, the current page's own name left out on purpose.
+const docsBreadcrumb = "<nav class=\"breadcrumb\" aria-label=\"Breadcrumb\"><a href=\"/\">Home</a> › <a href=\"/docs\">Documentations</a></nav>\n"
+
+// right-most corner. The breadcrumb string lands between the header and the main on the docs
+// pages; the 404 shells pass it empty — a bin 404 is not under the Documentation.
+func docShell(title, bodyHTML, breadcrumb string) string {
 	var b strings.Builder
 	b.WriteString("<!doctype html>\n<html lang=\"en\">\n<head>\n")
 	b.WriteString("<meta charset=\"utf-8\">\n")
@@ -483,6 +491,7 @@ func docShell(title, bodyHTML string) string {
 	b.WriteString("<script>\n" + themeScript + "</script>\n")
 	b.WriteString("</head>\n<body>\n")
 	b.WriteString(docHead())
+	b.WriteString(breadcrumb)
 	b.WriteString("<main>\n")
 	b.WriteString(bodyHTML)
 	b.WriteString("</main>\n")
