@@ -11,6 +11,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"path"
 	"regexp"
 	"strconv"
@@ -263,6 +264,12 @@ func (s *server) requireKey(w http.ResponseWriter, r *http.Request) bool {
 	return true
 }
 
+// getFile answers GET on a bin path: the bin base serves its stored index.html raw or the
+// file listing; a stored path under the bin serves its bytes, except a .md or .ansi file,
+// which answers the branded preview shell (or its stored bytes on ?raw=1 or ?raw=true); a
+// miss under a bin holding a root 404.html serves that page at 404, and anything else is the
+// pretty bin-content-not-found page. Only GET reaches it: HEAD and every other method on a
+// bin path are the plain 405 binRoutes answers.
 func (s *server) getFile(w http.ResponseWriter, r *http.Request, hash, sub string) {
 	if sub != "" {
 		var err error
@@ -338,9 +345,39 @@ func (s *server) getFile(w http.ResponseWriter, r *http.Request, hash, sub strin
 		s.writeNotFoundPage(w, r, nfBinContentNotFound)
 		return
 	}
-	if strings.ToLower(path.Ext(sub)) == ".ansi" {
+	// A .md or .ansi file is a preview: rendered into the branded shell (no breadcrumb — a
+	// bin page is not under the Documentation), with a Download link to the raw bytes and,
+	// for markdown, a View Raw toggle that swaps the rendered view for the escaped source.
+	// ?raw=1 or ?raw=true answers the stored bytes untouched instead — that link's target.
+	// The GET-side check deliberately does not copy the PUT-side archive flag, which treats
+	// a raw parameter present at all as its opt-out: ?raw, ?raw=0 and ?raw=false stay the
+	// preview. shortcut: only these two extensions preview; a log-shaped .txt with escape
+	// codes stays plain.
+	if ext := strings.ToLower(path.Ext(sub)); ext == ".md" || ext == ".ansi" {
+		name := path.Base(sub)
+		if raw := r.URL.Query().Get("raw"); raw == "1" || strings.EqualFold(raw, "true") {
+			// The stored bytes with an attachment disposition: a NUL-byte .ansi takes
+			// contentType's octet-stream branch like every other NUL-carrying file does,
+			// which is the special-casing kept.
+			w.Header().Set("Content-Type", contentType(sub, content))
+			w.Header().Set("Content-Disposition", "attachment; filename*=UTF-8''"+url.PathEscape(name))
+			w.Write(content)
+			return
+		}
+		bodyHTML := ""
+		if ext == ".md" {
+			bodyHTML = "<div class=\"preview-bar\"><button type=\"button\" class=\"copy preview-toggle\" onclick=\"sandbinTogglePreview()\">View Raw</button><a class=\"copy\" href=\"?raw=1\" download>Download</a></div>\n" +
+				"<div class=\"preview-rendered\">\n" + renderMarkdownPreview(content) + "</div>\n" +
+				"<pre class=\"preview-raw\" hidden>" + html.EscapeString(string(content)) + "</pre>\n" +
+				"<script>function sandbinTogglePreview(){var r=document.querySelector(\".preview-rendered\"),w=document.querySelector(\".preview-raw\"),b=document.querySelector(\".preview-toggle\");r.hidden=!r.hidden;w.hidden=!w.hidden;b.textContent=r.hidden?\"View Rendered\":\"View Raw\"}</script>\n"
+		} else {
+			// The ansiToHTML pass already escapes the file's own HTML; only the shell is
+			// new around it.
+			bodyHTML = "<div class=\"preview-bar\"><a class=\"copy\" href=\"?raw=1\" download>Download</a></div>\n" +
+				"<div class=\"preview-rendered\">\n" + ansiToHTML(string(content)) + "</div>\n"
+		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		io.WriteString(w, ansiToHTML(string(content)))
+		io.WriteString(w, docShell(name, bodyHTML, ""))
 		return
 	}
 	w.Header().Set("Content-Type", contentType(sub, content))

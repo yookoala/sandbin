@@ -777,9 +777,18 @@ func TestPostPutGetRoundTrip(t *testing.T) {
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("PUT notes.md = %d, want %d", rec.Code, http.StatusCreated)
 	}
+	// A .md file answers the branded preview shell, not its bytes: the stored bytes come
+	// back through the shell's own raw opt-out, ?raw=1.
 	rec = get(t, h, base+"notes.md")
+	if ct := rec.Header().Get("Content-Type"); ct != "text/html; charset=utf-8" {
+		t.Errorf("markdown Content-Type = %q, want the preview shell's text/html; charset=utf-8", ct)
+	}
+	rec = get(t, h, base+"notes.md?raw=1")
 	if ct := rec.Header().Get("Content-Type"); ct != "text/plain; charset=utf-8" {
-		t.Errorf("markdown Content-Type = %q, want text/plain; charset=utf-8", ct)
+		t.Errorf("markdown ?raw=1 Content-Type = %q, want text/plain; charset=utf-8", ct)
+	}
+	if got := rec.Body.String(); got != "# Notes\n" {
+		t.Errorf("markdown ?raw=1 body = %q, want the stored bytes back", got)
 	}
 
 	rec = put(t, h, base+"blob.dat", "test-key", "binary\x00data")
@@ -1217,6 +1226,10 @@ func TestBinPasswordLongerThanBcryptCanCompareIsUnauthorized(t *testing.T) {
 	}
 }
 
+// TestANSIFileIsRendered pins the .ansi preview shell: the rendered <pre class="ansi"> no
+// longer stands alone but sits inside the branded docs shell — doctype, title, brandCSS,
+// footer — beside the Download link that points at the raw bytes. No breadcrumb: a bin page
+// is not under the Documentation.
 func TestANSIFileIsRendered(t *testing.T) {
 	h := newTestServer(t, "test-key")
 	base := createTestBin(t, h, "test-key")
@@ -1233,9 +1246,116 @@ func TestANSIFileIsRendered(t *testing.T) {
 	if ct := rec.Header().Get("Content-Type"); ct != "text/html; charset=utf-8" {
 		t.Errorf("Content-Type = %q, want text/html; charset=utf-8", ct)
 	}
-	want := `<pre class="ansi"><span style="font-weight:bold">Report</span> done` + "\n</pre>"
-	if got := rec.Body.String(); got != want {
-		t.Errorf("rendered body = %q, want %q", got, want)
+	page := rec.Body.String()
+	for _, want := range []string{
+		"<!doctype html>",
+		"<title>report.ansi</title>",
+		"--sandbin-purple:#4E1680",
+		"Powered by Sandbin | version:",
+		"<a class=\"copy\" href=\"?raw=1\" download>Download</a>",
+		`<pre class="ansi"><span style="font-weight:bold">Report</span> done` + "\n</pre>",
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("the ANSI preview page misses %q in:\n%s", want, page)
+		}
+	}
+	if strings.Contains(page, "<nav class=\"breadcrumb\"") {
+		t.Errorf("the ANSI preview page carries a docs breadcrumb it does not belong under:\n%s", page)
+	}
+}
+
+// TestMarkdownPreviewPage pins the .md preview shell: rendered markdown (headings, lists, and
+// relative links left alone — a link inside a bin file belongs to the bin), the author's own
+// inline HTML passed through untouched, the View Raw toggle beside its hidden escaped source
+// pane, and the same Download link and shell as the ANSI page, breadcrumb-free.
+func TestMarkdownPreviewPage(t *testing.T) {
+	h := newTestServer(t, "test-key")
+	base := createTestBin(t, h, "test-key")
+
+	body := "# Notes\n\n- see [other.md](other.md)\n\n<strong>own html</strong>\n\n<script>alert(1)</script>\n"
+	if rec := put(t, h, base+"notes.md", "test-key", body); rec.Code != http.StatusCreated {
+		t.Fatalf("PUT notes.md = %d, want %d", rec.Code, http.StatusCreated)
+	}
+
+	rec := get(t, h, base+"notes.md")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET notes.md = %d, want %d", rec.Code, http.StatusOK)
+	}
+	if ct := rec.Header().Get("Content-Type"); ct != "text/html; charset=utf-8" {
+		t.Errorf("Content-Type = %q, want text/html; charset=utf-8", ct)
+	}
+	page := rec.Body.String()
+	for _, want := range []string{
+		"<!doctype html>",
+		"<title>notes.md</title>",
+		"--sandbin-purple:#4E1680",
+		"<h1>Notes</h1>",
+		"<a href=\"other.md\">other.md</a>",
+		"<strong>own html</strong>",
+		"<script>alert(1)</script>",
+		"<button type=\"button\" class=\"copy preview-toggle\" onclick=\"sandbinTogglePreview()\">View Raw</button>",
+		"<a class=\"copy\" href=\"?raw=1\" download>Download</a>",
+		"<pre class=\"preview-raw\" hidden># Notes\n\n- see [other.md](other.md)\n\n&lt;strong&gt;own html&lt;/strong&gt;\n\n&lt;script&gt;alert(1)&lt;/script&gt;\n</pre>",
+		"function sandbinTogglePreview()",
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("the markdown preview page misses %q in:\n%s", want, page)
+		}
+	}
+	// The View Raw pane carries the file escaped, never its raw bytes dropped into the shell:
+	// exactly one unescaped <script>alert(1)</script> exists, the rendered view's own.
+	if got := strings.Count(page, "<script>alert(1)</script>"); got != 1 {
+		t.Errorf("the page carries %d unescaped <script>alert(1)</script>, want the rendered view's one alone", got)
+	}
+	if strings.Contains(page, "<nav class=\"breadcrumb\"") {
+		t.Errorf("the markdown preview page carries a docs breadcrumb it does not belong under:\n%s", page)
+	}
+}
+
+// TestPreviewRawOptOut pins the ?raw shape on both preview extensions: raw=1 and raw=true
+// (any spelling of true) answer the stored bytes as text/plain with an attachment
+// disposition; every other value — bare, empty, 0, false — stays the rendered shell. This
+// check deliberately does not copy the PUT-side archive flag's presence rule.
+func TestPreviewRawOptOut(t *testing.T) {
+	h := newTestServer(t, "test-key")
+	base := createTestBin(t, h, "test-key")
+
+	const mdBody = "# Notes\n\na *markdown* body\n"
+	const ansiBody = "\x1b[32mbuild ok\x1b[0m\n"
+	for file, body := range map[string]string{"notes.md": mdBody, "report.ansi": ansiBody} {
+		if rec := put(t, h, base+file, "test-key", body); rec.Code != http.StatusCreated {
+			t.Fatalf("PUT %s = %d, want %d", file, rec.Code, http.StatusCreated)
+		}
+		for _, query := range []string{"?raw=1", "?raw=true", "?raw=True", "?raw=TRUE"} {
+			rec := get(t, h, base+file+query)
+			if rec.Code != http.StatusOK {
+				t.Errorf("GET %s%s = %d, want %d", file, query, rec.Code, http.StatusOK)
+				continue
+			}
+			if ct := rec.Header().Get("Content-Type"); ct != "text/plain; charset=utf-8" {
+				t.Errorf("GET %s%s Content-Type = %q, want text/plain; charset=utf-8", file, query, ct)
+			}
+			if cd := rec.Header().Get("Content-Disposition"); cd != "attachment; filename*=UTF-8''"+file {
+				t.Errorf("GET %s%s Content-Disposition = %q, want attachment; filename*=UTF-8''%s", file, query, cd, file)
+			}
+			if rec.Body.String() != body {
+				t.Errorf("GET %s%s body = %q, want the stored bytes back", file, query, rec.Body.String())
+			}
+		}
+		for _, query := range []string{"", "?raw", "?raw=", "?raw=0", "?raw=false"} {
+			rec := get(t, h, base+file+query)
+			if rec.Code != http.StatusOK {
+				t.Errorf("GET %s%s = %d, want %d", file, query, rec.Code, http.StatusOK)
+				continue
+			}
+			if ct := rec.Header().Get("Content-Type"); ct != "text/html; charset=utf-8" {
+				t.Errorf("GET %s%s Content-Type = %q, want the shell's text/html; charset=utf-8", file, query, ct)
+				continue
+			}
+			if page := rec.Body.String(); !strings.Contains(page, "<!doctype html>") || !strings.Contains(page, "href=\"?raw=1\"") {
+				t.Errorf("GET %s%s did not answer the preview shell:\n%s", file, query, page)
+			}
+		}
 	}
 }
 
@@ -1513,7 +1633,8 @@ func TestBlockedAddressKeepsGetService(t *testing.T) {
 	} else if !strings.Contains(rec.Body.String(), "notes.md") {
 		t.Errorf("listing = %q, want it to list notes.md", rec.Body.String())
 	}
-	if rec := getFrom(t, s, addr, base+"notes.md", ""); rec.Code != http.StatusOK || rec.Body.String() != "# Notes" {
+	// ?raw=1 reads the file whole past the preview shell the GET now answers.
+	if rec := getFrom(t, s, addr, base+"notes.md?raw=1", ""); rec.Code != http.StatusOK || rec.Body.String() != "# Notes" {
 		t.Errorf("blocked GET file = %d, body %q; want 200 and the stored body", rec.Code, rec.Body.String())
 	}
 	// A GET never charges, so the row still holds exactly one failure.
@@ -2550,8 +2671,9 @@ func TestDeleteFileRoundTrip(t *testing.T) {
 	if strings.Contains(body, "notes.md") {
 		t.Errorf("the listing still names notes.md:\n%s", body)
 	}
+	// ?raw=1 reads each survivor whole past the .md preview shell's rendering.
 	for _, name := range []string{"other.md", "hello/keep.txt"} {
-		if rec := get(t, s, base+name); rec.Code != http.StatusOK || rec.Body.String() != "body of "+name {
+		if rec := get(t, s, base+name+"?raw=1"); rec.Code != http.StatusOK || rec.Body.String() != "body of "+name {
 			t.Errorf("GET %s after the delete = %d, body %q; want 200 and the stored body", name, rec.Code, rec.Body.String())
 		}
 	}
@@ -2589,8 +2711,9 @@ func TestDeleteFolderRoundTrip(t *testing.T) {
 			t.Errorf("GetFile(%q) after the folder delete = ok %v, err %v; want gone", name, ok, err)
 		}
 	}
+	// ?raw=1 reads each survivor whole past the .md preview shell's rendering.
 	for _, name := range []string{"hello", "helloworld/x.txt", "drafts/one.md"} {
-		if rec := get(t, s, base+name); rec.Code != http.StatusOK || rec.Body.String() != "body of "+name {
+		if rec := get(t, s, base+name+"?raw=1"); rec.Code != http.StatusOK || rec.Body.String() != "body of "+name {
 			t.Errorf("GET %s after the folder delete = %d, body %q; want 200 and the stored body", name, rec.Code, rec.Body.String())
 		}
 	}

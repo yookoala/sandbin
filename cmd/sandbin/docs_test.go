@@ -1053,7 +1053,10 @@ func TestEveryBundledDocExecutesWithFreshData(t *testing.T) {
 }
 
 // TestBinBytesCarryTemplateTokensVerbatim keeps the template pass inside the docs: a bin file
-// whose body carries template-shaped text travels PUT to GET byte-identical.
+// whose body carries template-shaped text travels PUT to GET byte-identical. The GET-side read
+// goes through the .md preview shell's raw opt-out — the shell renders the markdown and its
+// View Raw pane carries the source escaped, so the byte-identity pin rides the ?raw=1 shape
+// that writes the stored bytes out whole.
 func TestBinBytesCarryTemplateTokensVerbatim(t *testing.T) {
 	h := newTestServer(t, "test-key")
 	base := createTestBin(t, h, "test-key")
@@ -1061,7 +1064,7 @@ func TestBinBytesCarryTemplateTokensVerbatim(t *testing.T) {
 	if rec := put(t, h, base+"tokens.md", "test-key", body); rec.Code != http.StatusCreated {
 		t.Fatalf("PUT = %d; body %q", rec.Code, rec.Body.String())
 	}
-	rec := get(t, h, base+"tokens.md")
+	rec := get(t, h, base+"tokens.md?raw=1")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET = %d; body %q", rec.Code, rec.Body.String())
 	}
@@ -1079,7 +1082,7 @@ func TestDocsCarryCopyButtonsAndTheLandingDoesNot(t *testing.T) {
 	for _, p := range append([]string{"/docs"}, docPageHrefs()...) {
 		body := get(t, h, p).Body.String()
 		for _, want := range []string{
-			"document.querySelectorAll(\"main pre\")",
+			"document.querySelectorAll(\"main pre:not(.preview-raw)\")",
 			"wrap.className = \"codeblock\"",
 			"button.className = \"block-copy\"",
 			"navigator.clipboard.writeText",

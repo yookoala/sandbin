@@ -63,7 +63,7 @@ make 2>&1 | "$SKILL/sandbin-client" upload --name build.ansi
 # created {{.Base}}/<bin>/hello.tar.gz
 ```
 
-Piped stdin needs `--name` to say what it uploads; a `.ansi` file comes back rendered as HTML. `--no-extract` stores archive-shaped bodies as one file instead of unpacking them.
+Piped stdin needs `--name` to say what it uploads; a `.md` or `.ansi` file comes back as a rendered HTML preview page, and `?raw=1` on its URL answers the stored bytes. `--no-extract` stores archive-shaped bodies as one file instead of unpacking them.
 
 ## Deleting files and folders
 

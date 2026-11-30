@@ -179,6 +179,14 @@ func renderUsageDoc(raw []byte) (title, body string) {
 	return title, string(markdown.Render(doc, renderer))
 }
 
+// renderMarkdownPreview renders one bin file's markdown with the docs' engine but none of
+// the docs' passes: no H1 requirement, no heading ids, no link rewriting — a relative link
+// inside a bin file belongs to the bin, and inline HTML is the author's, same as their .html.
+func renderMarkdownPreview(raw []byte) string {
+	p := parser.NewWithExtensions(docExtensions)
+	return string(markdown.Render(p.Parse(raw), mdhtml.NewRenderer(mdhtml.RendererOptions{Flags: mdhtml.FlagsNone})))
+}
+
 // firstHeadingText is the text of the document's first H1, which titles its page.
 func firstHeadingText(doc ast.Node) string {
 	title := ""
@@ -333,6 +341,8 @@ padding-bottom:0.8rem;margin-bottom:1.4rem;flex-wrap:wrap}
 .cmd pre{flex:1 1 auto;margin:0}
 .copy{flex:none;border:1px solid var(--sandbin-purple);background:var(--sb-surface);color:var(--sandbin-purple);border-radius:4px;
 padding:0.4em 0.8em;font:inherit;cursor:pointer}
+.preview-bar{display:flex;gap:0.6rem;margin:1.2rem 0 0.8rem}
+.preview-bar a{text-decoration:none}
 
 .page-head nav.icon-nav{margin-left:auto;display:flex;gap:0.55rem;align-items:center}
 .page-head nav.icon-nav a{margin-right:0}
@@ -416,7 +426,9 @@ func logoBlock(class string) string {
 // docCopyJS wraps every code block under <main> with a copy button, the landing page's
 // pattern: Clipboard API first, an execCommand textarea fallback, and a brief green check on
 // the button when it worked. The button's center aligns with the center of the code's first
-// line: exact vertical center in a single-line block, top-right in a multi-line one.
+// line: exact vertical center in a single-line block, top-right in a multi-line one. A bin
+// preview's hidden raw source pane is left out of the pass: its rect is unmeasurable while
+// it stays hidden, so no button is placed on it.
 const docCopyJS = `<script>
 (function () {
   var COPY_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="13" height="13" x="9" y="9" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>';
@@ -446,7 +458,7 @@ const docCopyJS = `<script>
       fallback();
     }
   }
-  document.querySelectorAll("main pre").forEach(function (pre) {
+  document.querySelectorAll("main pre:not(.preview-raw)").forEach(function (pre) {
     var wrap = document.createElement("div");
     wrap.className = "codeblock";
     pre.parentNode.insertBefore(wrap, pre);

@@ -466,22 +466,35 @@ Under the bin base, each stored file lives at its own path, answered by `GET`, `
 
 ### `GET` — read a file
 
-Serves the stored bytes: `text/plain` for text shapes, rendered `text/html` for a `.ansi`
-file, and `text/html` for the bin's own `404.html` treatment described below. An unknown
-path is the `404 Not Found` page `bin content not found`; the `PUT` and `DELETE` refusals
-below answer the JSON envelope. Needs no key on a public bin.
+Serves the stored bytes — `text/plain` for text shapes — except for a `.md` or `.ansi`
+file, which answers a rendered `text/html` preview page inside the site's branded shell:
+the markdown rendered, or the ANSI colors rendered, always with a `Download` link that
+fetches the stored bytes. `?raw=1` or `?raw=true` on the `GET` is that link's target and
+the opt-out: the stored bytes with `Content-Disposition: attachment`, naming the file; `true`
+is case-insensitive, and every other value — `?raw`, `?raw=0`, `?raw=false` — stays the
+preview. The markdown preview also
+carries a `View Raw` button that swaps the rendered page for the escaped markdown source.
+And `text/html` for the bin's own `404.html` treatment described below. An unknown path is
+the `404 Not Found` page `bin content not found`; the `PUT` and `DELETE` refusals below
+answer the JSON envelope. Needs no key on a public bin.
 
 ```sh
 curl {{ .Instance.URL }}/abc1234/notes.md
 ```
 
-It answers `200` `text/plain` with the stored bytes.
+It answers `200` `text/html` with the markdown rendered in the preview shell.
+
+```sh
+curl {{ .Instance.URL }}/abc1234/notes.md?raw=1
+```
+
+It answers `200` `text/plain` with the stored bytes and the attachment disposition.
 
 ```sh
 curl {{ .Instance.URL }}/abc1234/build.ansi
 ```
 
-It answers `200` `text/html` with the ANSI rendered.
+It answers `200` `text/html` with the ANSI rendered in the same shell.
 
 A bin whose files include a `404.html` answers every `GET` of an unmatched path under it with
 that file and a `404` status, which lets a single-page app serve its own error page from the

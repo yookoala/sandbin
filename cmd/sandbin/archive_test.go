@@ -348,9 +348,16 @@ func TestZipUploadExtractsIntoParentDir(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET site/report.ansi = %d, want %d", rec.Code, http.StatusOK)
 	}
+	if ct := rec.Header().Get("Content-Type"); ct != "text/html; charset=utf-8" {
+		t.Errorf("Content-Type = %q, want text/html; charset=utf-8", ct)
+	}
 	wantANSI := `<pre class="ansi"><span style="font-weight:bold">Report</span> done` + "\n</pre>"
-	if rec.Body.String() != wantANSI {
-		t.Errorf("rendered ANSI = %q, want %q", rec.Body.String(), wantANSI)
+	if page := rec.Body.String(); !strings.Contains(page, wantANSI) || !strings.Contains(page, "href=\"?raw=1\"") {
+		t.Errorf("the preview shell for site/report.ansi misses the rendered body or its Download link in:\n%s", page)
+	}
+	// The shell's raw opt-out carries the extracted entry's bytes untouched.
+	if rec = get(t, s, base+"site/report.ansi?raw=1"); rec.Body.String() != "\x1b[1mReport\x1b[0m done\n" {
+		t.Errorf("GET site/report.ansi?raw=1 body = %q, want the stored bytes back", rec.Body.String())
 	}
 }
 
@@ -400,8 +407,9 @@ func TestTarAndTarGzUploadsExtract(t *testing.T) {
 	if rec := put(t, s, base+"gz.tgz", "test-key", string(pax)); rec.Code != http.StatusCreated {
 		t.Fatalf("PUT gz.tgz = %d, want %d; body %q", rec.Code, http.StatusCreated, rec.Body.String())
 	}
-	if rec := get(t, s, base+"notes.md"); rec.Body.String() != "# Tgz\n" {
-		t.Errorf("GET notes.md body = %q", rec.Body.String())
+	// The extracted .md answers the preview shell; its bytes come back through ?raw=1.
+	if rec := get(t, s, base+"notes.md?raw=1"); rec.Body.String() != "# Tgz\n" {
+		t.Errorf("GET notes.md?raw=1 body = %q", rec.Body.String())
 	}
 	got = listingPaths(t, s, hash)
 	if !strings.Contains(strings.Join(got, ","), "notes.md") || strings.Contains(strings.Join(got, ","), "PaxHeaders") {
