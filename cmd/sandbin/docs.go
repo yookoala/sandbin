@@ -291,15 +291,17 @@ func rewriteDocLink(dest string) string {
 // page, and the two must not reach each other. The body rule makes every hosted page a flex
 // column at least as tall as the viewport, main takes the slack, and .site-footer is the
 // powered-by line both page families end with. The icon rules at the end style the icon nav
-// every docs page and the landing carry; the plain .page-head nav a margin rule stays for
-// any text nav, overridden for the icon nav.
-const brandCSS = `:root{--sandbin-purple:#4E1680;--sandbin-amber:#EA9B25;--sandbin-canvas:#F8F7F4;--sb-fg:#222;--sb-li:#333;--sb-quote:#444;--sb-soft:#555;--sb-muted:#666;--sb-faint:#8b8171;--sb-pick:#b3a894;--sb-border:#e3ddd3;--sb-line:#ded7cb;--sb-hl:#F6EDDD;--sb-code:#efeadf;--sb-surface:#fff;--sb-ok:#2e7d32}
-:root[data-theme="dark"]{--sandbin-purple:#E2C2FF;--sandbin-canvas:#111111;--sb-fg:#E5E1D8;--sb-li:#D8D3CA;--sb-quote:#B0A99E;--sb-soft:#A09A90;--sb-muted:#A09A90;--sb-faint:#7E7668;--sb-pick:#57503F;--sb-border:#3B372F;--sb-line:#4A443A;--sb-hl:#2E2410;--sb-code:#2A2721;--sb-surface:#1B1A17;--sb-ok:#7BC47F}
+// every docs page and the landing carry, and the choice rules pick which theme icon the
+// footer's right-corner toggle shows — the hidden-icon rules name svg.theme-* so they
+// outrank the .icon-link svg display rule; the plain .page-head nav a margin rule stays for any
+// text nav, overridden for the icon nav.
+const brandCSS = `:root{--sandbin-purple:#4E1680;--sandbin-amber:#EA9B25;--sandbin-canvas:#F8F7F4;--sb-fg:#222;--sb-li:#333;--sb-quote:#444;--sb-soft:#555;--sb-muted:#666;--sb-faint:#8b8171;--sb-pick:#b3a894;--sb-border:#e3ddd3;--sb-line:#ded7cb;--sb-hl:#F6EDDD;--sb-code:#efeadf;--sb-surface:#fff;--sb-ok:#2e7d32;color-scheme:light}
+:root[data-theme="dark"]{--sandbin-purple:#E2C2FF;--sandbin-canvas:#111111;--sb-fg:#E5E1D8;--sb-li:#D8D3CA;--sb-quote:#B0A99E;--sb-soft:#A09A90;--sb-muted:#A09A90;--sb-faint:#7E7668;--sb-pick:#57503F;--sb-border:#3B372F;--sb-line:#4A443A;--sb-hl:#2E2410;--sb-code:#2A2721;--sb-surface:#1B1A17;--sb-ok:#7BC47F;color-scheme:dark}
 body{max-width:44rem;margin:0 auto;padding:1.25rem 1rem 3rem;background:var(--sandbin-canvas);color:var(--sb-fg);
 font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;line-height:1.55;
 display:flex;flex-direction:column;box-sizing:border-box;min-height:100vh}
 main{flex:1 0 auto}
-.site-footer{margin-top:auto;padding-top:1.2rem;border-top:1px solid var(--sb-border);color:var(--sb-muted);font-size:0.85rem;text-align:center}
+.site-footer{margin-top:auto;padding:1.2rem 2rem 0 1rem;border-top:1px solid var(--sb-border);color:var(--sb-muted);font-size:0.85rem;text-align:center;position:relative}
 h1,h2,h3,h4,h5,h6{font-family: 'Poetsen One', sans-serif;color:var(--sandbin-purple);line-height:1.2}
 h1{font-size:1.9rem;margin:0 0 0.4em}
 h2{font-size:1.35rem;margin:1.6em 0 0.4em}
@@ -332,7 +334,7 @@ padding:0.4em 0.8em;font:inherit;cursor:pointer}
 .page-head nav.icon-nav{margin-left:auto;display:flex;gap:0.55rem;align-items:center}
 .page-head nav.icon-nav a{margin-right:0}
 .icon-link{display:inline-flex;align-items:center;justify-content:center;width:2.1rem;height:2.1rem;
-border:none;border-radius:8px;color:var(--sandbin-purple);text-decoration:none}
+border:none;background:none;border-radius:8px;color:var(--sandbin-purple);text-decoration:none}
 .icon-link:hover,.icon-link:focus-visible{color:var(--sandbin-amber);background:var(--sb-surface)}
 .icon-link svg{width:1.35rem;height:1.35rem;display:block}
 
@@ -346,41 +348,66 @@ color:var(--sandbin-purple);border-radius:4px;padding:0.25em;line-height:0;curso
 .logo-dark{display:none}
 :root[data-theme="dark"] .logo-dark{display:block}
 :root[data-theme="dark"] .wordmark:not(.logo-dark){display:none}
-.theme-sun{display:none}
-:root[data-theme="dark"] .theme-moon{display:none}
-:root[data-theme="dark"] .theme-sun{display:block}
+svg.theme-sun,svg.theme-moon{display:none}
+:root[data-theme-choice="light"] .theme-auto,:root[data-theme-choice="dark"] .theme-auto{display:none}
+:root[data-theme-choice="light"] .theme-sun{display:block}
+:root[data-theme-choice="dark"] .theme-moon{display:block}
+.site-footer .theme-toggle{position:absolute;right:0;top:50%;transform:translateY(-50%);
+width:1.6rem;height:1.6rem;color:var(--sb-faint)}
+.site-footer .theme-toggle:hover,.site-footer .theme-toggle:focus-visible{color:var(--sandbin-amber)}
 `
 
 // themeScript is the head script every themed page runs before paint: it reads the visitor's
-// persisted choice from localStorage and, when none is stored, falls back to the OS
-// prefers-color-scheme, then sets data-theme on the document element so the CSS variables and
-// the logo twins resolve before the first frame. It also defines the toggle the nav button
-// calls, which flips data-theme and persists the new choice.
+// persisted choice from localStorage and names it on the document element as data-theme-choice
+// — auto, light, or dark — while data-theme keeps naming the resolved theme, so the CSS
+// variables and the logo twins resolve before the first frame and every existing dark rule
+// stays. An absent or unrecognized stored value (the old servers' "auto" included) resolves
+// to auto, which follows the OS prefers-color-scheme. It also defines the toggle the footer
+// button calls, which cycles the choice auto → light → dark → auto and persists the new one.
 const themeScript = `(function () {
-  var t = null;
-  try { t = localStorage.getItem("sandbin-theme"); } catch (e) {}
-  if (t !== "dark" && t !== "light") {
-    t = (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches) ? "dark" : "light";
-  }
-  document.documentElement.setAttribute("data-theme", t);
+  var c = null;
+  try { c = localStorage.getItem("sandbin-theme"); } catch (e) {}
+  applyThemeChoice(c === "light" || c === "dark" ? c : "auto");
 })();
+function applyThemeChoice(choice) {
+  var dark = choice === "dark" || (choice === "auto" && window.matchMedia &&
+    window.matchMedia("(prefers-color-scheme: dark)").matches);
+  document.documentElement.setAttribute("data-theme", dark ? "dark" : "light");
+  document.documentElement.setAttribute("data-theme-choice", choice);
+}
 function sandbinToggleTheme() {
-  var next = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
-  document.documentElement.setAttribute("data-theme", next);
+  var next = document.documentElement.getAttribute("data-theme-choice") === "light" ? "dark" :
+    document.documentElement.getAttribute("data-theme-choice") === "dark" ? "auto" : "light";
+  applyThemeChoice(next);
   try { localStorage.setItem("sandbin-theme", next); } catch (e) {}
 }`
 
-// themeToggleButton is the nav button every themed page carries: a sun and a moon, the visible
-// one picked by the data-theme rules in brandCSS, calling the theme script's toggle.
-const themeToggleButton = `<button type="button" class="icon-link theme-toggle" title="toggle theme" aria-label="Toggle dark theme" onclick="sandbinToggleTheme()"><svg class="theme-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg><svg class="theme-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg></button>`
+// themeToggleButton is the footer button every themed page carries, pinned to the right corner
+// of the powered-by line: a monitor for the default auto choice, a sun, and a moon, the visible
+// one picked by the data-theme-choice rules in brandCSS, calling the theme script's cycle.
+const themeToggleButton = `<button type="button" class="icon-link theme-toggle" title="cycle theme: auto, light, dark" aria-label="Cycle theme: auto, light, or dark" onclick="sandbinToggleTheme()"><svg class="theme-auto" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/></svg><svg class="theme-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg><svg class="theme-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg></button>`
+
+// logoDarkInline is the dark wordmark with every id in it — and every url(#…) that points at
+// one — prefixed: every page inlines the light logo first and the dark twin beside it, and the
+// two files name their masks, clips, and groups alike, so url(#…) binds the visible dark twin to
+// the hidden light logo's defs and its cutout masks are dropped. The prefix gives the twin its
+// own names; the /docs/assets route still serves the repo file raw.
+var logoDarkInline = prefixLogoIDs(sandbin.LogoDarkSVG)
+
+// prefixLogoIDs renames every id in an inline SVG and every url(#…) that points at one.
+func prefixLogoIDs(svg string) string {
+	svg = strings.ReplaceAll(svg, `id="`, `id="logo-dark-`)
+	return strings.ReplaceAll(svg, `url(#`, `url(#logo-dark-`)
+}
 
 // logoBlock is the embedded wordmark markup, inlined verbatim inside a sized wrapper: the
 // SVG's own width/height=100% and viewBox scale to that wrapper, and its <style> keeps the
 // web font its @import names. It emits the light logo and a dark twin carrying logo-dark,
-// which the data-theme rules in brandCSS swap between.
+// which the data-theme rules in brandCSS swap between; the dark twin is the id-prefixed
+// logoDarkInline, so the two copies' defs never collide.
 func logoBlock(class string) string {
 	return "<div class=\"" + class + "\">" + sandbin.LogoSVG + "</div>" +
-		"<div class=\"" + class + " logo-dark\">" + sandbin.LogoDarkSVG + "</div>"
+		"<div class=\"" + class + " logo-dark\">" + logoDarkInline + "</div>"
 }
 
 // docCopyJS wraps every code block under <main> with a copy button, the landing page's
@@ -444,7 +471,8 @@ const docCopyJS = `<script>
 
 // docShell wraps one rendered body in the branded page: the logo, the icon nav — home, docs,
 // and the fixed GitHub door — then the body inside a <main> that fills the viewport, then the
-// powered-by footer naming this build's version.
+// powered-by footer naming this build's version and carrying the theme toggle at its
+// right-most corner.
 func docShell(title, bodyHTML string) string {
 	var b strings.Builder
 	b.WriteString("<!doctype html>\n<html lang=\"en\">\n<head>\n")
@@ -458,7 +486,7 @@ func docShell(title, bodyHTML string) string {
 	b.WriteString("<main>\n")
 	b.WriteString(bodyHTML)
 	b.WriteString("</main>\n")
-	b.WriteString("<footer class=\"site-footer\">Powered by Sandbin | version: " + version.String() + "</footer>\n")
+	b.WriteString("<footer class=\"site-footer\">Powered by Sandbin | version: " + version.String() + themeToggleButton + "</footer>\n")
 	b.WriteString(docCopyJS)
 	b.WriteString("</body>\n</html>\n")
 	return b.String()
@@ -486,7 +514,6 @@ func docHead() string {
 	b.WriteString("<a class=\"icon-link\" href=\"/\" title=\"home\" aria-label=\"Sandbin home\">" + docIconHome + "</a>\n")
 	b.WriteString("<a class=\"icon-link\" href=\"/docs\" title=\"docs\" aria-label=\"Documentation\">" + docIconBook + "</a>\n")
 	b.WriteString("<a class=\"icon-link\" href=\"https://github.com/yookoala/sandbin\" target=\"_blank\" rel=\"noopener\" title=\"source on GitHub\" aria-label=\"Source on GitHub\">" + docIconGitHub + "</a>\n")
-	b.WriteString(themeToggleButton + "\n")
 	b.WriteString("</nav>\n")
 	b.WriteString("</header>\n")
 	return b.String()

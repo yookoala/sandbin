@@ -184,8 +184,8 @@ func TestDocsPagesCarryTheWordmarkInline(t *testing.T) {
 		if !strings.Contains(body, sandbin.LogoSVG) {
 			t.Errorf("GET %s does not carry the embedded logo markup verbatim:\n%s", name, body[:min(len(body), 400)])
 		}
-		if !strings.Contains(body, sandbin.LogoDarkSVG) {
-			t.Errorf("GET %s does not carry the embedded dark logo markup verbatim:\n%s", name, body[:min(len(body), 400)])
+		if !strings.Contains(body, logoDarkInline) {
+			t.Errorf("GET %s does not carry the embedded dark logo markup with its ids prefixed:\n%s", name, body[:min(len(body), 400)])
 		}
 		if strings.Contains(body, "<img") {
 			t.Errorf("GET %s references an <img> logo:\n%s", name, body)
@@ -194,7 +194,7 @@ func TestDocsPagesCarryTheWordmarkInline(t *testing.T) {
 }
 
 // TestDocsPagesCarryTheDarkTheme checks the dark theme every docs page carries: the theme
-// script in the <head> before its close, the toggle button in the nav, the dark variable
+// script in the <head> before its close, the toggle button in the footer, the dark variable
 // overrides in the CSS, and the light wordmark still inline.
 func TestDocsPagesCarryTheDarkTheme(t *testing.T) {
 	h := newTestServer(t, "test-key")
@@ -209,9 +209,14 @@ func TestDocsPagesCarryTheDarkTheme(t *testing.T) {
 		if at := strings.Index(body, script); at < 0 || strings.Index(body, "</head>") < at {
 			t.Errorf("GET %s theme script is not before </head> in:\n%s", name, body[:min(len(body), 400)])
 		}
-		// The nav carries the toggle button.
-		if !strings.Contains(body, "theme-toggle") {
-			t.Errorf("GET %s nav carries no theme-toggle button in:\n%s", name, body[:min(len(body), 400)])
+		// The footer carries the toggle button.
+		footer := strings.Index(body, "<footer class=\"site-footer\">")
+		if footer < 0 || !strings.Contains(body[footer:], "theme-toggle") {
+			t.Errorf("GET %s footer carries no theme-toggle button in:\n%s", name, body[:min(len(body), 400)])
+		}
+		// And it is the page's one toggle: nothing stayed behind in the nav.
+		if n := strings.Count(body, "class=\"icon-link theme-toggle\""); n != 1 {
+			t.Errorf("GET %s carries %d theme-toggle buttons, want 1", name, n)
 		}
 		// The CSS carries the dark variable overrides.
 		if !strings.Contains(body, ":root[data-theme=\"dark\"]") {
@@ -232,19 +237,20 @@ func TestDocsPagesFillTheViewportAndEndInFooter(t *testing.T) {
 	h := newTestServer(t, "test-key")
 	// The shell ends with the footer, then the docs' copy-button script, then the closing
 	// tags — the script landed inside <body> with the pipeline; the version value belongs to
-	// the build.
+	// the build. Only up to the version is pinned: the theme toggle button sits between it
+	// and the footer's closer.
 	footer := "</main>\n<footer class=\"site-footer\">Powered by Sandbin | version: " +
-		version.String() + "</footer>\n"
+		version.String()
 	for _, p := range append([]string{"/docs"}, docPageHrefs()...) {
 		body := get(t, h, p).Body.String()
 		for _, want := range []string{
 			// The shared layout rules: body as a flex column whose whole box is at least as
 			// tall as the viewport (box-sizing keeps the padding inside that 100vh so the
 			// footer's bottom edge stays on-screen), main taking the slack, the footer pushed
-			// to the bottom edge.
+			// to the bottom edge, and positioned so the toggle pins to its right corner.
 			"display:flex;flex-direction:column;box-sizing:border-box;min-height:100vh",
 			"main{flex:1 0 auto}",
-			".site-footer{margin-top:auto;padding-top:1.2rem;border-top:1px solid var(--sb-border);color:var(--sb-muted);font-size:0.85rem;text-align:center}",
+			".site-footer{margin-top:auto;padding:1.2rem 2rem 0 1rem;border-top:1px solid var(--sb-border);color:var(--sb-muted);font-size:0.85rem;text-align:center;position:relative}",
 			"</header>\n<main>\n",
 			footer,
 			"</script>\n</body>\n</html>\n",

@@ -191,7 +191,7 @@ func TestRenderPlacesTheLogoInItsHeroWrapper(t *testing.T) {
 }
 
 // The dark theme the landing carries: the theme script in the <head> before its close, the
-// toggle button in the header's nav, and the dark wordmark twin inside the header.
+// toggle button in the footer, and the dark wordmark twin inside the header.
 func TestRenderCarriesTheDarkTheme(t *testing.T) {
 	var buf bytes.Buffer
 	if err := Render(&buf, sampleData()); err != nil {
@@ -207,17 +207,24 @@ func TestRenderCarriesTheDarkTheme(t *testing.T) {
 	if at := strings.Index(body, script); at < 0 || strings.Index(body, "</head>") < at {
 		t.Errorf("the theme script is not before </head> in:\n%s", body)
 	}
-	// The toggle button sits in the header's nav.
+	// The toggle button sits in the footer.
+	footer := strings.Index(body, "<footer class=\"site-footer\">")
+	if footer < 0 {
+		t.Fatalf("the render carries no <footer class=\"site-footer\"> in:\n%s", body)
+	}
+	if !strings.Contains(body[footer:], "theme-toggle") {
+		t.Errorf("the footer carries no theme-toggle button in:\n%s", body)
+	}
+	// The dark wordmark twin sits in the header exactly once.
 	headerStart := strings.Index(body, "<header class=\"page-head\">")
 	headerEnd := strings.Index(body, "</header>")
 	if headerStart < 0 || headerEnd < 0 || headerEnd < headerStart {
 		t.Fatalf("the render carries no <header>…</header> block:\n%s", body)
 	}
 	header := body[headerStart:headerEnd]
-	if !strings.Contains(header, "theme-toggle") {
-		t.Errorf("the header nav carries no theme-toggle button in:\n%s", header)
+	if strings.Contains(header, "theme-toggle") {
+		t.Errorf("the header nav carries a theme-toggle button that belongs in the footer in:\n%s", header)
 	}
-	// The dark wordmark twin sits in the header exactly once.
 	if n := strings.Count(header, "<div class=\"wordmark wordmark-hero logo-dark\">"); n != 1 {
 		t.Errorf("the dark wordmark twin opens %d times in the header, want 1 in:\n%s", n, header)
 	}
@@ -233,7 +240,9 @@ func TestRenderCarriesThePoweredByFooter(t *testing.T) {
 	}
 	body := buf.String()
 
-	footer := "</main>\n<footer class=\"site-footer\">Powered by Sandbin | version: v9.9.9-test</footer>"
+	// Only up to the version is pinned: the theme toggle button sits between it and the
+	// footer's closer.
+	footer := "</main>\n<footer class=\"site-footer\">Powered by Sandbin | version: v9.9.9-test"
 	if n := strings.Count(body, footer); n != 1 {
 		t.Errorf("%d footers, want 1 in:\n%s", n, body)
 	}
