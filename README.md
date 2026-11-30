@@ -24,50 +24,52 @@ columns for it the next time a `serve` opens it, so upgrading needs no manual st
 
 ## Quick start
 
-**1. Run the server** (needs Go on the server machine):
+### 1. Run the server
+
+<details>
+<summary>Run it directly — needs Go on the server machine</summary>
 
 ```sh
-make                                           # -> dist/sandbin and dist/sandbin-client
-SANDBIN_API_KEY=your-key ./dist/sandbin serve    # listens on :8080
+make                                          # -> dist/sandbin and dist/sandbin-client
+SANDBIN_API_KEY=your-key ./dist/sandbin serve # listens on :8080
 ```
 
-`make` stamps the build from git, so `./dist/sandbin --version` answers `v0.3.0 (1abcdef)` on a
-tagged commit, `v0.3.0+ (2abcdef)` a few commits past a tag, or `dev (3abcdef+)` with
-uncommitted tracked work. A binary installed with `go install
-github.com/yookoala/sandbin/cmd/sandbin@v0.3.0` instead names the tag alone (`v0.3.0`), because
-a downloaded module copy has no git to ask; see [Running the server](docs/usages/sandbin-serve.md).
+Flags, the API key settings, and version stamping: [Running the server](docs/usages/sandbin-serve.md).
 
-Sanity-check it with curl, on that machine:
+</details>
+
+<details>
+<summary>Run it as a container (podman or docker) — needs no source and no Go</summary>
 
 ```sh
-BIN=$(curl -s -X POST -H "X-API-Key: your-key" http://localhost:8080/)   # -> /abc1234/
-curl -X PUT -H "X-API-Key: your-key" -d '<h1>Hello</h1>' "http://localhost:8080${BIN}index.html"
-curl http://localhost:8080${BIN}                                         # -> the page
+docker pull ghcr.io/yookoala/sandbin:latest
+docker run -d -p 8080:8080 -v sandbin-data:/data -e SANDBIN_API_KEY=your-key ghcr.io/yookoala/sandbin:latest
 ```
 
-**2. Set up the client** on the machine your agent works on — Go is needed there too,
-because the installer builds the client binary. Run the one-liner once in each project
-directory you want to upload from, naming your server's address:
+Podman (the documented home of the image), the `0600` env-file for the key, quadlet services,
+and building from source: [Running with podman](docs/usages/sandbin-podman.md).
+
+</details>
+
+### 2. Verify the installation
+
+Open `http://your-server:8080/` in a browser: the Sandbin landing page answers. The same
+documentation you are reading is served live at `http://your-server:8080/docs`.
+
+### 3. Set up your agent
+
+On the landing page, pick the harness your agent uses and it prints the install command for
+the latest skill. Copy that command and run it once in each project directory to upload from:
 
 ```sh
 cd ~/work/my-project
 curl -fsSL http://your-server:8080/skills/sandbin-preview/install.sh | bash
 ```
 
-It installs the agent skill into `$HOME/.agents/skills/sandbin-preview`, builds
-`sandbin-client` next to it, and at a terminal asks for the API key once, saving it and
-the server address into that directory's `.sandbin.yaml` — unless `SANDBIN_API_KEY` is
-already exported there, in which case a fresh directory is initialized without any question
-and the file saves only the server address, the key staying in the environment. (Piped
-without a terminal it prints the `init` command to finish instead.)
-
-**3. Upload a preview** from that project directory:
-
-```sh
-"$HOME/.agents/skills/sandbin-preview/sandbin-client" upload prototype/index.html
-# created http://your-server:8080/abc1234/prototype/index.html
-# http://your-server:8080/abc1234/          <- hand this URL to a human
-```
+It installs the agent skill and its `sandbin-client` binary into
+`$HOME/.agents/skills/sandbin-preview`, and at a terminal asks for the API key once, saving it
+and the server address into that directory's `.sandbin.yaml`. Details:
+[the client docs](docs/usages/sandbin-client.md).
 
 ## Documentation
 
