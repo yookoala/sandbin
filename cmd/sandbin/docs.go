@@ -334,7 +334,7 @@ padding:0.4em 0.8em;font:inherit;cursor:pointer}
 .page-head nav.icon-nav{margin-left:auto;display:flex;gap:0.55rem;align-items:center}
 .page-head nav.icon-nav a{margin-right:0}
 .icon-link{display:inline-flex;align-items:center;justify-content:center;width:2.1rem;height:2.1rem;
-border:none;background:none;border-radius:8px;color:var(--sandbin-purple);text-decoration:none}
+border:none;background:none;border-radius:8px;color:var(--sandbin-purple);text-decoration:none;cursor:pointer}
 .icon-link:hover,.icon-link:focus-visible{color:var(--sandbin-amber);background:var(--sb-surface)}
 .icon-link svg{width:1.35rem;height:1.35rem;display:block}
 
