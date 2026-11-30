@@ -67,41 +67,47 @@ Piped stdin needs `--name` to say what it uploads; `--no-extract` stores archive
 
 ## Previewing the three main cases
 
-Pick the shape by what you are previewing; each recipe ends by handing the human a URL.
+What a bin file URL answers is decided by its **extension**: `.ansi` is rendered as a terminal
+capture, `.md` as rendered markdown, `.html` is served exactly as stored; every other
+extension serves plain bytes. So the file's name is the choice — pick the extension that
+matches what you want the human to see. You cannot open a browser yourself: finish every
+preview by showing the human the URL. The file names below are examples; any name with the
+same extension works.
 
-### 1. ANSI terminal output (`build.ansi`)
+### 1. ANSI terminal output
 
-Capture a command's real output, escape codes and all, and store it under a `.ansi` name:
+Capture a command's real output, escape codes and all, under a `.ansi` name — say `build.ansi`:
 
 ```sh
 make 2>&1 | "$SKILL/sandbin-client" upload --name build.ansi
 # created {{.Base}}/<bin>/build.ansi
 ```
 
-Open that URL and the human gets a page with the capture's colors, bold and inverse painted
-from its SGR sequences (the 16 base colors and the 256-color palette; a truecolor program
-loses its exact hues). The page carries a `Download` button for the untouched capture. A
-capture whose output was mostly progress-bar redraws arrives glued together — carriage-return
-overwrites are not modelled, so prefer capturing a final state over a live animation.
+Show the human that URL: opened in their browser it shows the capture's colors, bold and
+inverse painted from its SGR sequences (the 16 base colors and the 256-color palette; a
+truecolor program loses its exact hues). The page carries a `Download` button for the untouched
+capture. A capture whose output was mostly progress-bar redraws arrives glued together —
+carriage-return overwrites are not modelled, so prefer capturing a final state over a live
+animation.
 
-### 2. Markdown (`notes.md`)
+### 2. Markdown
 
-Write the notes as an ordinary markdown file, upload it, hand over the URL:
+Write the notes as an ordinary markdown file — say `notes.md` — and upload it:
 
 ```sh
 "$SKILL/sandbin-client" upload notes.md
 ```
 
-The human sees it rendered to HTML inside a sandbin page: headings, lists, fenced code (each
-block with a copy button), links to other bin files left relative so they resolve inside the
-bin, and inline HTML honored — you may embed a styled `<span>` in the markdown. The page
-carries `View Raw`, which swaps to the markdown source (same button swaps back), and
-`Download`.
+Show the human the URL: opened in their browser the markdown arrives rendered to HTML inside a
+sandbin page — headings, lists, fenced code (each block with a copy button), links to other bin
+files left relative so they resolve inside the bin, and inline HTML honored, so you may embed a
+styled `<span>` in the markdown. The page carries `View Raw`, which swaps to the markdown
+source (same button swaps back), and `Download`.
 
-### 3. HTML + CSS + JS (`index.html`, `style.css`, `app.js`)
+### 3. HTML, CSS and JavaScript
 
-Upload every file of the page flat and plain — a `.html` URL serves exactly the bytes stored,
-and relative references between the files resolve inside the bin:
+Upload every file of the page flat and plain — say `index.html`, `style.css`, `app.js` — each
+served exactly as stored, with relative references between them resolving inside the bin:
 
 ```sh
 "$SKILL/sandbin-client" upload index.html style.css app.js
@@ -110,11 +116,12 @@ and relative references between the files resolve inside the bin:
 # {{.Base}}/<bin>/
 ```
 
-With `index.html` at the bin root, the bin base URL itself is the page — hand the human
-`{{.Base}}/<bin>/`. A whole folder works the same one level down: `upload --archive site`
+Here the names are not all examples: `index.html` at the bin root is the mechanism that makes
+the bin base URL itself the page — show the human `{{.Base}}/<bin>/` — and a root `404.html`
+is the mechanism a one-page app uses to serve its own routes: every unmatched path under the
+bin answers with it. A whole folder works the same one level down: `upload --archive site`
 unpacks to `/<bin>/site/…`, so hand over `{{.Base}}/<bin>/site/index.html`. Scripts, `fetch`
-of sibling files, and client-side routing all run; a bin holding a root `404.html` answers
-every unmatched path under the bin with it, which is how a one-page app serves its own routes.
+of sibling files, and client-side routing all run.
 
 Shared across the rendered pages: appending `?raw=1` to a `.md` or `.ansi` URL answers the
 stored bytes untouched — the same request the `Download` button makes. Hand the human the
