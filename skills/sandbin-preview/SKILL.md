@@ -65,14 +65,60 @@ make 2>&1 | "$SKILL/sandbin-client" upload --name build.ansi
 
 Piped stdin needs `--name` to say what it uploads; `--no-extract` stores archive-shaped bodies as one file instead of unpacking them.
 
-## Preview pages: what a human sees at a file URL
+## Previewing the three main cases
 
-`.html` files serve exactly as uploaded. Two extensions come back rendered: a `.md` URL answers
-a page with the markdown rendered to HTML, and a `.ansi` URL answers one with its terminal
-colors painted. Each carries a `Download` button, and the markdown page also carries a `View
-Raw` button that swaps the rendered page for the markdown source (the same button swaps back).
-Appending `?raw=1` to such a URL answers the stored bytes untouched — one request for what the
-Download button does. Hand the human the plain URL; they switch views on the page itself.
+Pick the shape by what you are previewing; each recipe ends by handing the human a URL.
+
+### 1. ANSI terminal output (`build.ansi`)
+
+Capture a command's real output, escape codes and all, and store it under a `.ansi` name:
+
+```sh
+make 2>&1 | "$SKILL/sandbin-client" upload --name build.ansi
+# created {{.Base}}/<bin>/build.ansi
+```
+
+Open that URL and the human gets a page with the capture's colors, bold and inverse painted
+from its SGR sequences (the 16 base colors and the 256-color palette; a truecolor program
+loses its exact hues). The page carries a `Download` button for the untouched capture. A
+capture whose output was mostly progress-bar redraws arrives glued together — carriage-return
+overwrites are not modelled, so prefer capturing a final state over a live animation.
+
+### 2. Markdown (`notes.md`)
+
+Write the notes as an ordinary markdown file, upload it, hand over the URL:
+
+```sh
+"$SKILL/sandbin-client" upload notes.md
+```
+
+The human sees it rendered to HTML inside a sandbin page: headings, lists, fenced code (each
+block with a copy button), links to other bin files left relative so they resolve inside the
+bin, and inline HTML honored — you may embed a styled `<span>` in the markdown. The page
+carries `View Raw`, which swaps to the markdown source (same button swaps back), and
+`Download`.
+
+### 3. HTML + CSS + JS (`index.html`, `style.css`, `app.js`)
+
+Upload every file of the page flat and plain — a `.html` URL serves exactly the bytes stored,
+and relative references between the files resolve inside the bin:
+
+```sh
+"$SKILL/sandbin-client" upload index.html style.css app.js
+# created {{.Base}}/<bin>/index.html
+# ...
+# {{.Base}}/<bin>/
+```
+
+With `index.html` at the bin root, the bin base URL itself is the page — hand the human
+`{{.Base}}/<bin>/`. A whole folder works the same one level down: `upload --archive site`
+unpacks to `/<bin>/site/…`, so hand over `{{.Base}}/<bin>/site/index.html`. Scripts, `fetch`
+of sibling files, and client-side routing all run; a bin holding a root `404.html` answers
+every unmatched path under the bin with it, which is how a one-page app serves its own routes.
+
+Shared across the rendered pages: appending `?raw=1` to a `.md` or `.ansi` URL answers the
+stored bytes untouched — the same request the `Download` button makes. Hand the human the
+plain URL; they switch views on the page itself.
 
 ## Deleting files and folders
 
