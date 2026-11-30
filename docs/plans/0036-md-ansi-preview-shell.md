@@ -115,3 +115,31 @@ untouched).
 `go test ./...` green, `go vet` clean; live check: upload `notes.md` and `build.ansi`, GET each
 (shell + toolbar), GET each with `?raw=1` (attachment), screenshot the markdown page showing
 rendered view and View Raw toggling, confirm the ANSI page renders its colors inside the shell.
+
+## Verification
+
+- `go test -count=1 ./...` green (all packages); `go vet ./...` clean; `gofmt -l cmd/sandbin/`
+  empty.
+- Reviewer subagent: no blocking findings. Checked: the preview branch sits after bin auth and
+  the 404 fallback (raw cannot bypass either); HEAD on bin paths was and stays a plain 405;
+  the View Raw pane and title are the only places raw bytes enter the shell, both escaped,
+  pinned with an inline-`<script>` passthrough test; `cleanPath`'s control-char ban plus
+  `url.PathEscape` rule out Content-Disposition header injection; no re-pointed test was
+  weakened to vacuous (byte-identity, GET-while-blocked, and delete-survivor claims all
+  survive via `?raw=1`); `renderMarkdownPreview` shares only `docExtensions` with the usage-doc
+  pass — no heading-id or link-rewrite leak.
+- Live browser proof (chromium): `notes.md` in the shell shows rendered markdown with a
+  working View Raw → View Rendered swap (escaped source pane) and a Download button;
+  `build.ansi` renders 16-color spans in the shell with Download; `?raw=1` byte-equal via
+  `cmp` with `Content-Disposition: attachment; filename*=UTF-8''notes.md`; no breadcrumb nav
+  on either page.
+- Reviewer nits, one fixed: `sandbin-api.md` said "every other `raw` spelling" stays the
+  preview — too broad, since `?raw=True`/`?raw=TRUE` also opt out (case-folded); reworded to
+  "every other value" with `true` named as case-insensitive. Kept as-is: the unquoted
+  `filename*` value leaves `=`, `:`, `@` unescaped (strictly non-`attr-char`, parsed
+  leniently by browsers; cosmetic).
+- Deviations (implementer's, upheld): the OpenAPI surface was untouched — `apispec.yaml` never
+  described bin-content GETs (bin paths are out of its scope per decision 0030), so there is
+  no staleness; and more pre-existing pins than the plan enumerated needed re-pointing to
+  `?raw=1` (every test that GETs a `.md` expecting raw bytes), each keeping its original
+  claim.
