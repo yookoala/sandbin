@@ -20,8 +20,9 @@ and to be able to steer the verbs per deployment without editing any command lin
   `go vet ./...`, `go build ./...`, `go test -count=1 ./...`, `go test -race -count=1
   ./...`.
 - Never push; never tag. Commit per task with the house prefixes.
-- `cmd/sandbin` test count grows, never shrinks: 271 at start; no test deleted or
-  renamed.
+- `cmd/sandbin` test count grows, never shrinks: 276 at start (the 271 in this plan's
+  first draft is stale — five tests landed after the plan was written); no test
+  deleted or renamed.
 - Variable names exactly `SANDBIN_DB` and `SANDBIN_SOCKET`, spelled the same in code,
   image, docs and env example.
 - Precedence everywhere: explicit flag, then the variable, then the built-in default
@@ -82,7 +83,7 @@ and to be able to steer the verbs per deployment without editing any command lin
   `EnvVars: []string{"SANDBIN_SOCKET"}` on the `--socket` StringFlag; the two Usage
   strings name the variables and the fallback order; the family `Description`
   (`ipCommand`, `ipcmd.go:41`) states the same precedence in one sentence.
-- [ ] Gate: `env -u SANDBIN_API_KEY make test` green; `cmd/sandbin` count 275.
+- [ ] Gate: `env -u SANDBIN_API_KEY make test` green; `cmd/sandbin` count 280.
 - [ ] Commit (one): `feat: the ip verbs read SANDBIN_DB and SANDBIN_SOCKET`
 
 ### Task 2: The image and the docs name the variables
@@ -133,7 +134,7 @@ and to be able to steer the verbs per deployment without editing any command lin
   unchanged.
 - [ ] Docs: variable names, precedence order and the `ENV` value match the code on
   every page; the pinned page strings survive.
-- [ ] Gate green: `env -u SANDBIN_API_KEY make test`; `cmd/sandbin` count 275.
+- [ ] Gate green: `env -u SANDBIN_API_KEY make test`; `cmd/sandbin` count 280.
 - [ ] Live image check if podman available (Task 2's recipe, reviewer's own run —
   the in-image single-session form, since `podman exec` is broken host-wide on
   this machine).
