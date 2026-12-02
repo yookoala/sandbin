@@ -101,8 +101,10 @@ file. Nothing answering the socket is one readable error naming it (`no sandbin 
 listening on sandbin.db.sock`, exit 1) and nothing changes. No verb sends an API key, and
 connecting to the socket grants block management and nothing else — narrower than what it used
 to be, because `ip unblock` once needed write access to the whole db file, which also allowed
-editing bins and files with plain SQL. Each verb takes `--db` (default `sandbin.db`) and asks
-the serve whose socket sits next to that file; `./sandbin ip help` prints this family's usage:
+editing bins and files with plain SQL. Each verb takes `--db` (the flag, then `$SANDBIN_DB`,
+then `sandbin.db`) and `--socket` (the flag, then `$SANDBIN_SOCKET`, then the `--db` path plus
+`.sock`), and asks the serve whose socket sits next to that file; `./sandbin ip help` prints
+this family's usage:
 
 ```sh
 ./sandbin ip list                    # every row of the block table
@@ -159,8 +161,9 @@ outlives every retry is lost but logged (`record auth failure`), never silently 
 
 The socket rides the same `sandbin-data` volume as `/data/sandbin.db`, so a second container of
 the same image is the management route, and it needs the volume rather than the key. The
-image's working directory is `/data`, so the default `sandbin.db` resolves to the volume's db
-and no flag is needed:
+image's working directory is `/data` and it sets `SANDBIN_DB=/data/sandbin.db`, so a bare
+`podman exec sandbin ip list` reaches the default db from any working directory; `--db` and
+`--socket` beat the variable:
 
 ```sh
 podman exec sandbin ip list
