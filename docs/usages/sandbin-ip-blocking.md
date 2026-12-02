@@ -159,10 +159,13 @@ outlives every retry is lost but logged (`record auth failure`), never silently 
 
 The socket rides the same `sandbin-data` volume as `/data/sandbin.db`, so a second container of
 the same image is the management route, and it needs the volume rather than the key. The
-image's working directory is `/`, so name that db, or work in the volume and the default
-`sandbin.db` resolves to it:
+image's working directory is `/data`, so the default `sandbin.db` resolves to the volume's db
+and no flag is needed:
 
 ```sh
-podman run --rm -v sandbin-data:/data localhost/sandbin ip list --db /data/sandbin.db
-podman run --rm -w /data -v sandbin-data:/data localhost/sandbin ip list
+podman exec sandbin ip list
+podman run --rm -v sandbin-data:/data localhost/sandbin ip list
 ```
+
+A db somewhere else is named with `--db` as usual:
+`podman exec sandbin ip list --db /data/other.db`.

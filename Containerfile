@@ -15,6 +15,7 @@ RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w -X \"github.com/
 
 FROM docker.io/library/alpine:3.22
 RUN adduser -D -u 1000 sandbin && mkdir -p /data && chown sandbin:sandbin /data
+WORKDIR /data
 COPY --from=build /out/sandbin /usr/local/bin/sandbin
 USER 1000:1000
 EXPOSE 8080
