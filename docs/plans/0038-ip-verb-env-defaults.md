@@ -2,7 +2,29 @@
 
 ## Status
 
-Open. Depends on plan 0037 (its Containerfile and doc edits land first).
+Implemented and closed 2026-12-02. Two tasks on top of the plan/decision commit
+`fbcb84b` (which itself sat on 0037's `ec93c4c`): Task 1 `016dce9` ("feat: the ip
+verbs read SANDBIN_DB and SANDBIN_SOCKET"), Task 2 `ad101e8` ("feat: the image sets
+SANDBIN_DB and the docs name the ip verbs' variables"), plus fix wave `400fad3`
+("test: the ip env tests skip on an ambient variable that would steer them").
+Review: both tasks approved first pass; one low finding (F1, Task 1) — three of
+the four new tests were ambient-env-fragile, red-never-false-green: a developer
+shell exporting `SANDBIN_DB`/`SANDBIN_SOCKET` would fail
+`TestIPNoEnvFallsBackToCwdDefault` (both variables) and
+`TestIPDbEnvNamesTheDb`/`TestIPDbFlagBeatsDbEnv` (the socket variable). The fix
+wave landed `os.LookupEnv`/`t.Skip` guards on exactly those three (verified:
+poisoned-env runs skip, `TestIPSocketEnvNamesTheSocket` keeps passing because the
+socket comes from its own `t.Setenv` and the ambient db is irrelevant to it).
+Final gate `env -u SANDBIN_API_KEY make test` green (gofmt empty, `go vet`,
+`go build`, `go test -count=1 ./...`, `go test -race -count=1 ./...`);
+`cmd/sandbin` 276 → 280, the +4 exactly the new tests. Image check:
+`localhost/sandbin:latest` rebuilt from `ad101e8`; one image session on a
+scratch volume (chowned 1000:1000 — the container runs as uid 1000) ran
+`ip list` from `/data`, from `/`, and with explicit `--db` — all three
+`no blocked addresses`, the middle one proving the `SANDBIN_DB` env path, and a
+poisoned-env fourth run (`-e SANDBIN_DB=/data/other.db` plus
+`--db /data/sandbin.db`) proving the flag beats the variable in the actual
+image.
 
 ## Background
 
