@@ -833,3 +833,66 @@ func TestIPVerbsReachTheLiveServer(t *testing.T) {
 		t.Errorf("ip show with no --db stdout = %q, want the row of sandbin.db", showStdout.String())
 	}
 }
+
+// TestIPDbEnvNamesTheDb is the env half of --db: with no flag typed, the verbs ask the
+// socket next to $SANDBIN_DB, the same route serve's settings read their values from.
+func TestIPDbEnvNamesTheDb(t *testing.T) {
+	dbPath, store := newIPControlServer(t)
+	seedLiveIPBlock(t, store, "203.0.113.7", 2)
+	t.Setenv("SANDBIN_DB", dbPath)
+
+	var stdout, stderr bytes.Buffer
+	if err := runIP([]string{"list"}, &stdout, &stderr); err != nil {
+		t.Fatalf("ip list with SANDBIN_DB set: %v (stderr %q)", err, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "203.0.113.7") {
+		t.Errorf("ip list with SANDBIN_DB stdout = %q, want the row of %s", stdout.String(), dbPath)
+	}
+}
+
+// TestIPSocketEnvNamesTheSocket is the env half of --socket: with no flag typed, the verbs
+// ask $SANDBIN_SOCKET, the very variable serve's own --socket reads.
+func TestIPSocketEnvNamesTheSocket(t *testing.T) {
+	dbPath, store := newIPControlServer(t)
+	seedLiveIPBlock(t, store, "203.0.113.7", 2)
+	t.Setenv("SANDBIN_SOCKET", dbPath+".sock")
+
+	var stdout, stderr bytes.Buffer
+	if err := runIP([]string{"list"}, &stdout, &stderr); err != nil {
+		t.Fatalf("ip list with SANDBIN_SOCKET set: %v (stderr %q)", err, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "203.0.113.7") {
+		t.Errorf("ip list with SANDBIN_SOCKET stdout = %q, want the row of %s", stdout.String(), dbPath)
+	}
+}
+
+// TestIPDbFlagBeatsDbEnv is the precedence: a typed --db wins over a live SANDBIN_DB, even
+// when the variable points at a path with no serve there.
+func TestIPDbFlagBeatsDbEnv(t *testing.T) {
+	dbPath, store := newIPControlServer(t)
+	seedLiveIPBlock(t, store, "203.0.113.7", 2)
+	t.Setenv("SANDBIN_DB", filepath.Join(t.TempDir(), "elsewhere.db"))
+
+	var stdout, stderr bytes.Buffer
+	if err := runIP([]string{"list", "--db", dbPath}, &stdout, &stderr); err != nil {
+		t.Fatalf("ip list --db %s with SANDBIN_DB set elsewhere: %v (stderr %q)", dbPath, err, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "203.0.113.7") {
+		t.Errorf("ip list --db %s stdout = %q, want the row of the live server", dbPath, stdout.String())
+	}
+}
+
+// TestIPNoEnvFallsBackToCwdDefault is the no-env behavior this plan keeps: with no variable
+// set and no --db typed, a bare run asks for sandbin.db.sock in the working directory, as
+// before.
+func TestIPNoEnvFallsBackToCwdDefault(t *testing.T) {
+	t.Chdir(t.TempDir())
+
+	var stdout, stderr bytes.Buffer
+	if err := runIP([]string{"list"}, &stdout, &stderr); err == nil {
+		t.Fatalf("ip list with no env and no --db: no error, want a refusal (stdout %q)", stdout.String())
+	}
+	if !strings.Contains(stderr.String(), "no sandbin serve listening on sandbin.db.sock") {
+		t.Errorf("stderr = %q, want the refusal naming sandbin.db.sock", stderr.String())
+	}
+}

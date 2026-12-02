@@ -23,9 +23,10 @@ import (
 func ipCommand(stdout, stderr io.Writer, hook cli.OnUsageErrorFunc) *cli.Command {
 	verb := func(name, usage, argsUsage string, jsonOut bool, action cli.ActionFunc) *cli.Command {
 		flags := []cli.Flag{
-			&cli.StringFlag{Name: "db", Value: "sandbin.db",
-				Usage: "serve's db; its control socket <db>.sock is what this verb asks"},
-			&cli.StringFlag{Name: "socket", Usage: "control socket of the running serve (default <db>.sock)"},
+			&cli.StringFlag{Name: "db", Value: "sandbin.db", EnvVars: []string{"SANDBIN_DB"},
+				Usage: "serve's db, --db then $SANDBIN_DB then sandbin.db; its control socket <db>.sock is what this verb asks"},
+			&cli.StringFlag{Name: "socket", EnvVars: []string{"SANDBIN_SOCKET"},
+				Usage: "control socket of the running serve, --socket then $SANDBIN_SOCKET then <db>.sock"},
 		}
 		if jsonOut {
 			flags = append(flags, &cli.BoolFlag{Name: "json", Usage: "print the rows as a json array"})
@@ -38,7 +39,7 @@ func ipCommand(stdout, stderr io.Writer, hook cli.OnUsageErrorFunc) *cli.Command
 	cmd := &cli.Command{
 		Name:        "ip",
 		Usage:       "read and change the block table of a running serve",
-		Description: `Each verb reaches the running serve through its control socket, which serve keeps next to --db (default sandbin.db, so sandbin.db.sock); --socket <path> names another socket. A live serve is required and no API key is sent: with nothing listening the verb changes nothing.`,
+		Description: `Each verb reaches the running serve through its control socket, which serve keeps next to --db (flag, then $SANDBIN_DB, then sandbin.db, so sandbin.db.sock); --socket <path> (flag, then $SANDBIN_SOCKET, then the --db path plus .sock) names another socket. A live serve is required and no API key is sent: with nothing listening the verb changes nothing.`,
 		Subcommands: []*cli.Command{
 			verb("list", "every row of the block table", "", true, func(c *cli.Context) error {
 				return ipList(c.String("db"), c.String("socket"), c.Bool("json"), c.Args().Slice(), stdout, stderr)
