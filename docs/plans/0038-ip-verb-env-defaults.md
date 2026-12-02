@@ -107,11 +107,17 @@ and to be able to steer the verbs per deployment without editing any command lin
   reaches the default db from any working directory; `--db`/`--socket` beat the
   variable.
 - [ ] Gate: `env -u SANDBIN_API_KEY make test` green.
-- [ ] Image check (podman is available): `make container`, then a live end-to-end —
-  start a detached serve on a scratch volume with `SANDBIN_API_KEY`, and from the
-  same container run `podman exec` bare `ip list` and `podman exec -w /` `ip list`;
-  both print `no blocked addresses`; `podman exec sb ip list --db /data/sandbin.db`
-  still works. Clean up the container and volume.
+- [ ] Image check (podman is available): `make container`, then a live end-to-end
+  on a scratch volume. `podman exec` is broken host-wide on this machine (conmon
+  protocol error, reproduced with a plain `podman exec … pwd`), so run the whole
+  check inside one image session:
+  `podman run --rm -v <scratch>:/data -e SANDBIN_API_KEY=test --entrypoint=/bin/sh localhost/sandbin:latest -c '(/usr/local/bin/sandbin serve --db /data/sandbin.db &); sleep 2; cd /data && /usr/local/bin/sandbin ip list && cd / && /usr/local/bin/sandbin ip list && /usr/local/bin/sandbin ip list --db /data/sandbin.db'`
+  — all three `ip list` runs print `no blocked addresses`; the middle one runs
+  from `/`, which is the `SANDBIN_DB` env-var path working, since the working
+  directory no longer supplies the db name. On a host where `podman exec` works,
+  the equivalent is a detached serve container plus bare `ip list`, `ip list`
+  with `-w /` and `ip list --db /data/sandbin.db` via `podman exec`. Clean up
+  the volume.
 - [ ] Commit (one): `feat: the image sets SANDBIN_DB and the docs name the ip verbs' variables`
 
 **Reviewer TODO (both tasks):**
@@ -128,5 +134,7 @@ and to be able to steer the verbs per deployment without editing any command lin
 - [ ] Docs: variable names, precedence order and the `ENV` value match the code on
   every page; the pinned page strings survive.
 - [ ] Gate green: `env -u SANDBIN_API_KEY make test`; `cmd/sandbin` count 275.
-- [ ] Live image check if podman available (Task 2's recipe, reviewer's own run).
+- [ ] Live image check if podman available (Task 2's recipe, reviewer's own run —
+  the in-image single-session form, since `podman exec` is broken host-wide on
+  this machine).
 - [ ] Verdict per task: Approved / Needs work, with findings.
