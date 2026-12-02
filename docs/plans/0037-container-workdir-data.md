@@ -2,7 +2,23 @@
 
 ## Status
 
-Open.
+Implemented and closed 2026-12-02. One task, commit `ec93c4c`
+("feat: the image's working directory is /data so exec'd ip verbs find the db") on
+top of the plan/decision commit `fbcb84b`. Review: approved first pass, zero
+blocking findings — one informational note that this plan's "271" test baseline
+was stale (5 tests landed after the plan was written); the operative invariant
+is that the count does not move, and it did not: `cmd/sandbin` 276 → 276. Final
+gate `env -u SANDBIN_API_KEY make test` green (gofmt empty, `go vet`, `go
+build`, `go test -count=1 ./...`, `go test -race -count=1 ./...`). Image check:
+`localhost/sandbin:latest` built from `ec93c4c`'s tree; `podman run --rm
+--entrypoint=/bin/sh localhost/sandbin:latest -c pwd` prints `/data` (the plan's
+literal `sh -c pwd` form needs the `--entrypoint` override because the image's
+`ENTRYPOINT` is sandbin itself), and inspect shows the unchanged `Cmd=[serve --db
+/data/sandbin.db]`. An end-to-end run on a scratch volume left both `sandbin.db`
+and `sandbin.db.sock` in `/data`, exactly where a bare `ip list` looks.
+Environment note: `podman exec` is broken host-wide on the review machine
+(conmon protocol error, reproduced with a plain `podman exec … pwd`), so the
+bare-exec form was verified by its pieces rather than by exec.
 
 ## Background
 
@@ -24,7 +40,9 @@ doc edits build on this plan's.
   `go vet ./...`, `go build ./...`, `go test -count=1 ./...`, `go test -race -count=1
   ./...`.
 - Never push; never tag. Commit per task with the house prefixes.
-- No Go code changes in this plan: no test count moves, `cmd/sandbin` stays 271.
+- No Go code changes in this plan: no test count moves, `cmd/sandbin` stays 276
+  (the first draft of this plan said 271, stale — five tests landed after the
+  plan was written).
 - No `deploy/` changes in this plan.
 - The doc pins that must stay green include
   `TestDocsIPBlockingPageMergesBothMachineries` (title, `trusted-proxies` anchor,
@@ -86,7 +104,7 @@ doc edits build on this plan's.
 - [ ] Docs: "In the container" is accurate as written (names `/data`, shows the bare
   `ip list` example, keeps `--db` for custom paths); the page's pinned strings
   (`no blocked addresses`, `the control socket`, `trusted-proxies`) survived.
-- [ ] Gate green: `env -u SANDBIN_API_KEY make test`; `cmd/sandbin` count still 271.
+- [ ] Gate green: `env -u SANDBIN_API_KEY make test`; `cmd/sandbin` count still 276.
 - [ ] Image check (if podman available): `make container`;
   `podman run --rm localhost/sandbin:latest sh -c pwd` == `/data`;
   `podman run --rm localhost/sandbin:latest` starts `serve` with the same
