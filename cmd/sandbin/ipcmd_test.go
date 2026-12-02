@@ -837,6 +837,9 @@ func TestIPVerbsReachTheLiveServer(t *testing.T) {
 // TestIPDbEnvNamesTheDb is the env half of --db: with no flag typed, the verbs ask the
 // socket next to $SANDBIN_DB, the same route serve's settings read their values from.
 func TestIPDbEnvNamesTheDb(t *testing.T) {
+	if _, ok := os.LookupEnv("SANDBIN_SOCKET"); ok {
+		t.Skip("ambient SANDBIN_SOCKET would steer the verb off the server under test")
+	}
 	dbPath, store := newIPControlServer(t)
 	seedLiveIPBlock(t, store, "203.0.113.7", 2)
 	t.Setenv("SANDBIN_DB", dbPath)
@@ -869,6 +872,9 @@ func TestIPSocketEnvNamesTheSocket(t *testing.T) {
 // TestIPDbFlagBeatsDbEnv is the precedence: a typed --db wins over a live SANDBIN_DB, even
 // when the variable points at a path with no serve there.
 func TestIPDbFlagBeatsDbEnv(t *testing.T) {
+	if _, ok := os.LookupEnv("SANDBIN_SOCKET"); ok {
+		t.Skip("ambient SANDBIN_SOCKET would steer the verb off the server under test")
+	}
 	dbPath, store := newIPControlServer(t)
 	seedLiveIPBlock(t, store, "203.0.113.7", 2)
 	t.Setenv("SANDBIN_DB", filepath.Join(t.TempDir(), "elsewhere.db"))
@@ -886,6 +892,12 @@ func TestIPDbFlagBeatsDbEnv(t *testing.T) {
 // set and no --db typed, a bare run asks for sandbin.db.sock in the working directory, as
 // before.
 func TestIPNoEnvFallsBackToCwdDefault(t *testing.T) {
+	if _, ok := os.LookupEnv("SANDBIN_DB"); ok {
+		t.Skip("ambient SANDBIN_DB would steer the verb off the cwd default")
+	}
+	if _, ok := os.LookupEnv("SANDBIN_SOCKET"); ok {
+		t.Skip("ambient SANDBIN_SOCKET would steer the verb off the cwd default")
+	}
 	t.Chdir(t.TempDir())
 
 	var stdout, stderr bytes.Buffer
