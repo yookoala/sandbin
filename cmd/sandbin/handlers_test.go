@@ -1360,9 +1360,9 @@ func TestPreviewRawOptOut(t *testing.T) {
 }
 
 // TestJavaScriptAndCSSContentTypes is the boundary the JS prototype needs: .js and .css
-// come back as themselves so a browser runs and applies them, while extensions nobody
-// asked for stay text/plain. A stored NUL byte still beats any extension, which
-// TestPostPutGetRoundTrip asserts for blob.dat.
+// come back as themselves so a browser runs and applies them, while unmapped extensions
+// fall back to application/octet-stream when carrying a NUL byte (as
+// TestPostPutGetRoundTrip asserts for blob.dat) or text/plain; charset=utf-8 otherwise.
 func TestJavaScriptAndCSSContentTypes(t *testing.T) {
 	h := newTestServer(t, "test-key")
 	base := createTestBin(t, h, "test-key")
@@ -1377,7 +1377,7 @@ func TestJavaScriptAndCSSContentTypes(t *testing.T) {
 		{"style.css", "body { color: red }\n", "text/css; charset=utf-8"},
 		{"App.JS", "an upper case extension is the same file\n", "text/javascript; charset=utf-8"},
 		{"data.json", "{\"x\": 1}\n", "text/plain; charset=utf-8"},
-		{"icon.png", "\x89PNG a fake png with no NUL byte\n", "text/plain; charset=utf-8"},
+		{"notes.log", "an unmapped text extension with no NUL byte\n", "text/plain; charset=utf-8"},
 	} {
 		if rec := put(t, h, base+want.path, "test-key", want.body); rec.Code != http.StatusCreated {
 			t.Fatalf("PUT %s = %d, want %d; body %q", want.path, rec.Code, http.StatusCreated, rec.Body.String())
@@ -1388,6 +1388,61 @@ func TestJavaScriptAndCSSContentTypes(t *testing.T) {
 		}
 		if ct := rec.Header().Get("Content-Type"); ct != want.ct {
 			t.Errorf("GET %s Content-Type = %q, want %q", want.path, ct, want.ct)
+		}
+	}
+}
+
+// TestImageContentTypes pins the Content-Type headers for SVG and standard raster/vector
+// web image formats: each mapped extension returns its exact image/* MIME type (evaluated
+// case-insensitively and before the NUL-byte fallback, so binary image payloads containing
+// NUL bytes are served as image/* with their bytes untouched), while .svgz and unmapped
+// extensions fall back to application/octet-stream or text/plain; charset=utf-8.
+func TestImageContentTypes(t *testing.T) {
+	h := newTestServer(t, "test-key")
+	base := createTestBin(t, h, "test-key")
+
+	const svgBody = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 16 16\"><circle cx=\"8\" cy=\"8\" r=\"6\"/></svg>\n"
+
+	for _, want := range []struct {
+		path string
+		body string
+		ct   string
+	}{
+		{"logo.svg", svgBody, "image/svg+xml"},
+		{"photo.png", "\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR", "image/png"},
+		{"anim.apng", "\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00acTL", "image/apng"},
+		{"pic.jpg", "\xff\xd8\xff\xe0\x00\x10JFIF\x00", "image/jpeg"},
+		{"pic.jpeg", "\xff\xd8\xff\xe0\x00\x10JFIF\x00", "image/jpeg"},
+		{"pic.jfif", "\xff\xd8\xff\xe0\x00\x10JFIF\x00", "image/jpeg"},
+		{"anim.gif", "GIF89a\x00\x01\x00\x01", "image/gif"},
+		{"hero.webp", "RIFF\x00\x00\x00\x00WEBP", "image/webp"},
+		{"hero.avif", "\x00\x00\x00\x1cftypavif", "image/avif"},
+		{"favicon.ico", "\x00\x00\x01\x00\x01\x00", "image/x-icon"},
+		{"bitmap.bmp", "BM\x00\x00\x00\x00", "image/bmp"},
+		{"scan.tif", "II*\x00\x08\x00\x00\x00", "image/tiff"},
+		{"scan.tiff", "II*\x00\x08\x00\x00\x00", "image/tiff"},
+		{"next.jxl", "\xff\x0a\x00", "image/jxl"},
+		// Case-insensitivity and nested paths.
+		{"assets/LOGO.SVG", svgBody, "image/svg+xml"},
+		{"img/sub/Photo.PNG", "\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR", "image/png"},
+		{"PIC.JPEG", "\xff\xd8\xff\xe0\x00\x10JFIF\x00", "image/jpeg"},
+		// Negative and fallback boundaries.
+		{"compressed.svgz", "\x1f\x8b\x08\x00\x00\x00\x00\x00", "application/octet-stream"},
+		{"blob.dat", "raw\x00bytes", "application/octet-stream"},
+		{"config.yaml", "name: sandbin\n", "text/plain; charset=utf-8"},
+	} {
+		if rec := put(t, h, base+want.path, "test-key", want.body); rec.Code != http.StatusCreated {
+			t.Fatalf("PUT %s = %d, want %d; body %q", want.path, rec.Code, http.StatusCreated, rec.Body.String())
+		}
+		rec := get(t, h, base+want.path)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s = %d, want %d; body %q", want.path, rec.Code, http.StatusOK, rec.Body.String())
+		}
+		if ct := rec.Header().Get("Content-Type"); ct != want.ct {
+			t.Errorf("GET %s Content-Type = %q, want %q", want.path, ct, want.ct)
+		}
+		if got := rec.Body.String(); got != want.body {
+			t.Errorf("GET %s body = %q, want %q", want.path, got, want.body)
 		}
 	}
 }
