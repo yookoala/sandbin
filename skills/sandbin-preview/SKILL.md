@@ -1,5 +1,5 @@
 ---
-name: Sandbin preview
+name: sandbin-preview
 description: Upload files or whole folders to the sandbin server at {{.Base}} so a human can open preview URLs; use when asked to publish or preview HTML pages, markdown, ANSI output or prototype files.
 ---
 
