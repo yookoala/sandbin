@@ -467,26 +467,27 @@ Under the bin base, each stored file lives at its own path, answered by `GET`, `
 
 ### `GET` — read a file
 
-Serves the stored bytes with a `Content-Type` chosen case-insensitively from the file
-extension — `text/html; charset=utf-8` for `.html`, `text/css; charset=utf-8` for `.css`,
-`text/javascript; charset=utf-8` for `.js` and `.mjs`, and standard `image/*` types for
-common web images (`.svg` as `image/svg+xml`, `.png` as `image/png`, `.apng` as
-`image/apng`, `.jpg`/`.jpeg`/`.jfif` as `image/jpeg`, `.gif` as `image/gif`, `.webp` as
-`image/webp`, `.avif` as `image/avif`, `.ico` as `image/x-icon`, `.bmp` as `image/bmp`,
-`.tif`/`.tiff` as `image/tiff`, and `.jxl` as `image/jxl`). Any other file falls back to
-`application/octet-stream` if its stored bytes contain a NUL byte, or
+Serves the stored bytes with a `Content-Type` resolved case-insensitively from the file
+extension via Go's standard library `mime.TypeByExtension` — covering Go's built-in web
+types (HTML, CSS, JavaScript, JSON, SVG and standard raster images, WASM, PDF, audio/video,
+and more) augmented by the host's MIME database when present (the container image ships
+`mailcap` for `/etc/mime.types`). Extensionless files and unmapped extensions fall back to
+`application/octet-stream` if the stored bytes contain a NUL byte, or
 `text/plain; charset=utf-8` otherwise.
 
-The exception is a `.md` or `.ansi` file, which answers a rendered `text/html` preview page
-inside the site's branded shell: the markdown rendered, or the ANSI colors rendered, always
-with a `Download` link that fetches the stored bytes. `?raw=1` or `?raw=true` on the `GET`
-is that link's target and the opt-out: the stored bytes with `Content-Disposition: attachment`,
-naming the file; `true` is case-insensitive, and every other value — `?raw`, `?raw=0`,
-`?raw=false` — stays the preview. The markdown preview also carries a `View Raw` button that
-swaps the rendered page for the escaped markdown source. And `text/html` for the bin's own
-`404.html` treatment described below. An unknown path is the `404 Not Found` page
-`bin content not found`; the `PUT` and `DELETE` refusals below answer the JSON envelope.
-Needs no key on a public bin.
+Two extensions carry sandbin overrides: `.md` and `.ansi` normally answer a rendered
+`text/html` preview page inside the site's branded shell — the markdown rendered, or the
+ANSI colors rendered — always with a `Download` link that fetches the stored bytes.
+`?raw=1` or `?raw=true` on the `GET` is that link's target and the opt-out: the stored bytes
+with `Content-Disposition: attachment`, naming the file; `true` is case-insensitive, and
+every other value — `?raw`, `?raw=0`, `?raw=false` — stays the preview. Under that opt-out,
+`.md` is always served as `text/plain; charset=utf-8` (never overridden by an OS
+`text/markdown` entry), and `.ansi` skips MIME lookup to use the NUL-byte fallback
+(`application/octet-stream` if a NUL byte is present, `text/plain; charset=utf-8`
+otherwise). The markdown preview also carries a `View Raw` button that swaps the rendered
+page for the escaped markdown source. And `text/html` for the bin's own `404.html` treatment
+described below. An unknown path is the `404 Not Found` page `bin content not found`; the
+`PUT` and `DELETE` refusals below answer the JSON envelope. Needs no key on a public bin.
 
 ```sh
 curl {{ .Instance.URL }}/abc1234/notes.md
