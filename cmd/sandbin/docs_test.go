@@ -11,6 +11,7 @@ import (
 	"unicode"
 
 	"github.com/yookoala/sandbin"
+	"github.com/yookoala/sandbin/internal/errpage"
 	"github.com/yookoala/sandbin/internal/version"
 )
 
@@ -60,6 +61,9 @@ func TestDocsHubServesBothPaths(t *testing.T) {
 		b := rec.Body.String()
 		if !strings.Contains(b, "<title>") {
 			t.Errorf("GET %s carries no <title>:\n%s", p, b)
+		}
+		if !strings.Contains(b, `<link rel="icon" type="image/svg+xml" href="/favicon.svg">`) {
+			t.Errorf("GET %s carries no SVG favicon link:\n%s", p, b)
 		}
 		for _, name := range wantDocPages {
 			if !strings.Contains(b, "href=\"/docs/"+name+"\"") {
@@ -117,6 +121,7 @@ func TestDocsPagesServeEveryUsageDoc(t *testing.T) {
 			for _, want := range []string{
 				"<!doctype html>",
 				"<meta charset=\"utf-8\">",
+				`<link rel="icon" type="image/svg+xml" href="/favicon.svg">`,
 				"<style>",
 				"#4E1680",
 				"#EA9B25",
@@ -169,7 +174,8 @@ func TestDocsNavCarriesTheFixedGitHubDoor(t *testing.T) {
 }
 
 // TestDocsPagesCarryTheWordmarkInline checks the logo is the embedded SVG markup itself in
-// every hosted page, never an <img> reference to it.
+// every hosted page, never an <img> reference or a retired logo-dark twin, and that every
+// hosted page carries the square SVG favicon link in <head>.
 func TestDocsPagesCarryTheWordmarkInline(t *testing.T) {
 	h := newTestServer(t, "test-key")
 	for _, name := range append([]string{"/docs"}, docPageHrefs()...) {
@@ -184,11 +190,18 @@ func TestDocsPagesCarryTheWordmarkInline(t *testing.T) {
 		if !strings.Contains(body, sandbin.LogoSVG) {
 			t.Errorf("GET %s does not carry the embedded logo markup verbatim:\n%s", name, body[:min(len(body), 400)])
 		}
-		if !strings.Contains(body, logoDarkInline) {
-			t.Errorf("GET %s does not carry the embedded dark logo markup with its ids prefixed:\n%s", name, body[:min(len(body), 400)])
+		if !strings.Contains(body, "var(--sandbin-purple, #4E1680)") {
+			t.Errorf("GET %s logo does not use var(--sandbin-purple, #4E1680)", name)
+		}
+		if strings.Contains(body, "logo-dark") || strings.Contains(body, sandbin.LogoDarkSVG) {
+			t.Errorf("GET %s still carries a retired logo-dark twin", name)
 		}
 		if strings.Contains(body, "<img") {
 			t.Errorf("GET %s references an <img> logo:\n%s", name, body)
+		}
+		const faviconLink = `<link rel="icon" type="image/svg+xml" href="/favicon.svg">`
+		if at := strings.Index(body, faviconLink); at < 0 || strings.Index(body, "</head>") < at {
+			t.Errorf("GET %s missing favicon link before </head>", name)
 		}
 	}
 }
@@ -222,9 +235,12 @@ func TestDocsPagesCarryTheDarkTheme(t *testing.T) {
 		if !strings.Contains(body, ":root[data-theme=\"dark\"]") {
 			t.Errorf("GET %s CSS carries no :root[data-theme=\"dark\"] block in:\n%s", name, body[:min(len(body), 400)])
 		}
-		// The light wordmark is still inline.
+		// The single CSS-themed wordmark is inline, with no retired logo-dark twin.
 		if !strings.Contains(body, sandbin.LogoSVG) {
 			t.Errorf("GET %s does not carry the embedded logo markup verbatim:\n%s", name, body[:min(len(body), 400)])
+		}
+		if strings.Contains(body, "logo-dark") {
+			t.Errorf("GET %s still carries a retired logo-dark rule or twin", name)
 		}
 	}
 }
@@ -791,6 +807,14 @@ func TestDocsLogoRouteServesEmbeddedBytes(t *testing.T) {
 	if sandbin.LogoSVG != string(raw) {
 		t.Error("sandbin.LogoSVG is not the repo logo")
 	}
+	for _, want := range []string{
+		".brand-purple { fill: var(--sandbin-purple, #4E1680); }",
+		".brand-amber { fill: var(--sandbin-amber, #EA9B25); }",
+	} {
+		if !strings.Contains(sandbin.LogoSVG, want) {
+			t.Errorf("sandbin.LogoSVG missing %q", want)
+		}
+	}
 
 	rec = get(t, h, "/docs/assets/sandbin-logo-dark.svg")
 	if rec.Code != http.StatusOK {
@@ -833,37 +857,77 @@ func TestDocsUnknownPathsAnswerTheNotFoundPage(t *testing.T) {
 	}
 }
 
-// TestNotFoundPagesCarryTheDocsShellAndTheme pins the three pretty 404 pages' shell: the 404
-// title and heading, the cause message, the theme script and toggle button, the powered-by
-// footer, and no template token.
-func TestNotFoundPagesCarryTheDocsShellAndTheme(t *testing.T) {
+// TestNotFoundPagesUseErrpageAndTheme pins the three pretty 404 pages rendered via
+// internal/errpage: standalone headerless/footerless HTML, favicon link, BrandCSS, ThemeJS,
+// distinct inline SVG icon per cause, exact tagline, and Open bin home on bin content not found.
+func TestNotFoundPagesUseErrpageAndTheme(t *testing.T) {
+	s := newTestServer(t, "test-key")
 	for _, c := range []struct {
-		page    hostedPage
-		message string
+		name      string
+		write     func(http.ResponseWriter, *http.Request)
+		message   string
+		icon      string
+		wantExtra string
 	}{
-		{nfBinNotFound, "bin not found"},
-		{nfBinContentNotFound, "bin content not found"},
-		{nfPageNotFound, "page not found"},
+		{
+			name:    "bin not found",
+			write:   s.writeBinNotFound,
+			message: "bin not found",
+			icon:    errpage.IconDugHoleSVG,
+		},
+		{
+			name: "bin content not found",
+			write: func(w http.ResponseWriter, r *http.Request) {
+				s.writeBinContentNotFound(w, r, "a1b2c3d4")
+			},
+			message:   "bin content not found",
+			icon:      errpage.IconEmptyBucketSVG,
+			wantExtra: `href="/a1b2c3d4/">Open bin home</a>`,
+		},
+		{
+			name:    "page not found",
+			write:   s.writePageNotFound,
+			message: "page not found",
+			icon:    errpage.IconTippedBucketSVG,
+		},
 	} {
-		body := c.page.html
-		for _, want := range []string{
-			"<title>404 Not Found</title>",
-			"<h1>404 Not Found</h1>",
-			"<p class=\"tagline\">" + c.message + "</p>",
-			"function sandbinToggleTheme() {",
-			"theme-toggle",
-			"Powered by Sandbin | version:",
-		} {
-			if !strings.Contains(body, want) {
-				t.Errorf("the 404 page carrying %q misses %q in:\n%s", c.message, want, body)
+		t.Run(c.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/missing", nil)
+			rec := httptest.NewRecorder()
+			c.write(rec, req)
+			if rec.Code != http.StatusNotFound {
+				t.Fatalf("status = %d, want %d", rec.Code, http.StatusNotFound)
 			}
-		}
-		if strings.Contains(body, "{{") {
-			t.Errorf("the 404 page carrying %q holds a template token:\n%s", c.message, body)
-		}
-		if strings.Contains(body, "<nav class=\"breadcrumb\"") {
-			t.Errorf("the 404 page carrying %q carries a docs breadcrumb it does not belong under:\n%s", c.message, body)
-		}
+			body := rec.Body.String()
+			for _, want := range []string{
+				"<title>404 Not Found</title>",
+				`<link rel="icon" type="image/svg+xml" href="/favicon.svg">`,
+				"<h1>404 Not Found</h1>",
+				"<p class=\"tagline\">" + c.message + "</p>",
+				"--sandbin-purple:#4E1680",
+				"function sandbinToggleTheme() {",
+				c.icon,
+			} {
+				if !strings.Contains(body, want) {
+					t.Errorf("the 404 page carrying %q misses %q", c.message, want)
+				}
+			}
+			if c.wantExtra != "" && !strings.Contains(body, c.wantExtra) {
+				t.Errorf("the 404 page carrying %q misses %q", c.message, c.wantExtra)
+			}
+			for _, gone := range []string{
+				"{{",
+				"<header",
+				"<footer",
+				"<nav class=\"breadcrumb\"",
+				"logo-dark",
+				"fonts.googleapis.com",
+			} {
+				if strings.Contains(body, gone) {
+					t.Errorf("the 404 page carrying %q unexpectedly holds %q", c.message, gone)
+				}
+			}
+		})
 	}
 }
 

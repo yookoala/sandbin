@@ -7,15 +7,14 @@ import (
 	"testing"
 )
 
-// sampleLogo, sampleLogoDark, sampleThemeJS and sampleCSS stand in for the constants
-// cmd/sandbin hands the template: the embedded light and dark wordmark markup, the theme
-// script, and the branding style the docs shell shares. The tests only need strings that
-// could plausibly be them: what they pin is where the values land.
+// sampleLogo, sampleThemeJS and sampleCSS stand in for the constants cmd/sandbin hands the
+// template: the embedded wordmark markup, the theme script, and the branding style the docs
+// shell shares. The tests only need strings that could plausibly be them: what they pin is
+// where the values land.
 const (
-	sampleLogo     = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 56 86\"><style>.b{fill:#4E1680}</style><path class=\"b\" d=\"M0 0h56v86H0z\"/></svg>"
-	sampleLogoDark = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 56 86\"><style>.d{fill:#E2C2FF}</style><path class=\"d\" d=\"M0 0h56v86H0z\"/></svg>"
-	sampleThemeJS  = "function sandbinToggleTheme() { document.documentElement.setAttribute(\"data-theme\", \"dark\"); }"
-	sampleCSS      = ":root{--sandbin-purple:#4E1680}\n.page-head{display:flex}"
+	sampleLogo    = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 56 86\"><style>.b{fill:var(--sandbin-purple, #4E1680)}</style><path class=\"b\" d=\"M0 0h56v86H0z\"/></svg>"
+	sampleThemeJS = "function sandbinToggleTheme() { document.documentElement.setAttribute(\"data-theme\", \"dark\"); }"
+	sampleCSS     = ":root{--sandbin-purple:#4E1680}\n.page-head{display:flex}"
 )
 
 // sampleData is one ordinary render: a https base with a port, as frontBase answers behind a
@@ -25,7 +24,6 @@ func sampleData() Data {
 	return Data{
 		Base:      "https://preview.example.org:8443",
 		Logo:      sampleLogo,
-		LogoDark:  sampleLogoDark,
 		BrandCSS:  sampleCSS,
 		ThemeJS:   sampleThemeJS,
 		Version:   "v9.9.9-test",
@@ -135,6 +133,8 @@ func TestRenderFillsEveryField(t *testing.T) {
 	}
 
 	for _, want := range []string{
+		// The square SVG favicon link sits in <head>.
+		`<link rel="icon" type="image/svg+xml" href="/favicon.svg">`,
 		// BrandCSS lands inside the <style> element, which keeps its own newline before the
 		// closing tag exactly as the page has always had it.
 		"<style>\n" + sampleCSS + "\n</style>",
@@ -153,8 +153,8 @@ func TestRenderFillsEveryField(t *testing.T) {
 }
 
 // The logo is the content of the hero-sized wrapper: the exact div the landing page has always
-// carried, and nothing else wraps it. The dark twin is the same wrapper plus logo-dark, beside
-// the light one.
+// carried, and nothing else wraps it. CSS custom properties recolor the single inlined SVG
+// across light and dark themes, so no logo-dark twin is emitted.
 func TestRenderPlacesTheLogoInItsHeroWrapper(t *testing.T) {
 	var buf bytes.Buffer
 	if err := Render(&buf, sampleData()); err != nil {
@@ -166,7 +166,7 @@ func TestRenderPlacesTheLogoInItsHeroWrapper(t *testing.T) {
 	if !strings.Contains(body, want) {
 		t.Errorf("Render missing %q in:\n%s", want, body)
 	}
-	// The light wrapper is opened once and its closing tag belongs to it: the logo is not
+	// The hero wrapper is opened once and its closing tag belongs to it: the logo is not
 	// left to wander into the nav or the body.
 	if n := strings.Count(body, "<div class=\"wordmark wordmark-hero\">"); n != 1 {
 		t.Errorf("hero wrapper opened %d times, want 1 in:\n%s", n, body)
@@ -179,19 +179,13 @@ func TestRenderPlacesTheLogoInItsHeroWrapper(t *testing.T) {
 	if end := strings.Index(body, "</div>"); end < 0 || end > header {
 		t.Errorf("the logo wrapper's </div> (offset %d) is not inside the <header> block (ends at %d)", end, header)
 	}
-	// The dark twin is opened exactly once, inside the <header> block too.
-	darkTwin := "<div class=\"wordmark wordmark-hero logo-dark\">"
-	if n := strings.Count(body, darkTwin); n != 1 {
-		t.Errorf("dark hero wrapper opened %d times, want 1 in:\n%s", n, body)
-	}
-	darkOpen := strings.Index(body, darkTwin)
-	if darkOpen < 0 || header < 0 || darkOpen > header {
-		t.Errorf("the dark logo wrapper (offset %d) is not inside the <header> block (ends at %d)", darkOpen, header)
+	if strings.Contains(body, "logo-dark") {
+		t.Errorf("Render emitted a retired logo-dark twin in:\n%s", body)
 	}
 }
 
-// The dark theme the landing carries: the theme script in the <head> before its close, the
-// toggle button in the footer, and the dark wordmark twin inside the header.
+// The dark theme the landing carries: the theme script and favicon link in the <head> before
+// its close, the toggle button in the footer, and no logo-dark twin in the header.
 func TestRenderCarriesTheDarkTheme(t *testing.T) {
 	var buf bytes.Buffer
 	if err := Render(&buf, sampleData()); err != nil {
@@ -199,6 +193,11 @@ func TestRenderCarriesTheDarkTheme(t *testing.T) {
 	}
 	body := buf.String()
 
+	// The favicon link sits in <head> before its close.
+	const faviconLink = `<link rel="icon" type="image/svg+xml" href="/favicon.svg">`
+	if at := strings.Index(body, faviconLink); at < 0 || strings.Index(body, "</head>") < at {
+		t.Errorf("the favicon link %q is not before </head> in:\n%s", faviconLink, body)
+	}
 	// The theme script lands in the <head> as a plain script element, before its close.
 	script := "<script>\n" + sampleThemeJS + "</script>"
 	if !strings.Contains(body, script) {
@@ -215,7 +214,7 @@ func TestRenderCarriesTheDarkTheme(t *testing.T) {
 	if !strings.Contains(body[footer:], "theme-toggle") {
 		t.Errorf("the footer carries no theme-toggle button in:\n%s", body)
 	}
-	// The dark wordmark twin sits in the header exactly once.
+	// The header keeps the single wordmark and no theme-toggle or logo-dark twin.
 	headerStart := strings.Index(body, "<header class=\"page-head\">")
 	headerEnd := strings.Index(body, "</header>")
 	if headerStart < 0 || headerEnd < 0 || headerEnd < headerStart {
@@ -225,8 +224,8 @@ func TestRenderCarriesTheDarkTheme(t *testing.T) {
 	if strings.Contains(header, "theme-toggle") {
 		t.Errorf("the header nav carries a theme-toggle button that belongs in the footer in:\n%s", header)
 	}
-	if n := strings.Count(header, "<div class=\"wordmark wordmark-hero logo-dark\">"); n != 1 {
-		t.Errorf("the dark wordmark twin opens %d times in the header, want 1 in:\n%s", n, header)
+	if strings.Contains(header, "logo-dark") {
+		t.Errorf("the header still carries a retired logo-dark twin in:\n%s", header)
 	}
 }
 

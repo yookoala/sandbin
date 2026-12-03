@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/yookoala/sandbin"
+	"github.com/yookoala/sandbin/internal/errpage"
 	"github.com/yookoala/sandbin/internal/frontpage"
 	"github.com/yookoala/sandbin/internal/robots"
 	"github.com/yookoala/sandbin/internal/version"
@@ -100,6 +101,19 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// "favicon.svg" holds a dot, so it can never name an eight-hex bin hash, same reasoning as
+	// /robots.txt above. It serves Sandbin's square SVG mark for browser tabs; it needs no key
+	// and charges nothing.
+	if r.URL.Path == "/favicon.svg" {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		w.Header().Set("Content-Type", "image/svg+xml")
+		io.WriteString(w, sandbin.FaviconSVG)
+		return
+	}
+
 	// "skills" is not a hex hash, so this exact path can never name a bin, same reasoning as
 	// the two above. Only GET answers; a GET never charges and a 405 answers before any key.
 	if r.URL.Path == "/skills/sandbin-preview/SKILL.md" || r.URL.Path == "/skills/sandbin-preview/install.sh" {
@@ -161,7 +175,7 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPut || r.Method == http.MethodDelete {
 			s.writeAPIError(w, http.StatusNotFound, "bin not found")
 		} else if r.Method == http.MethodGet {
-			s.writeNotFoundPage(w, r, notFoundPageForSegment(strings.TrimPrefix(r.URL.Path, "/")))
+			s.writeNotFoundForSegment(w, r, strings.TrimPrefix(r.URL.Path, "/"))
 		} else {
 			http.Error(w, "unknown bin", http.StatusNotFound)
 		}
@@ -203,22 +217,50 @@ func singleSegment(urlPath string) (string, bool) {
 // matches it could name a bin; anything else cannot.
 var binHashRE = regexp.MustCompile(`^[0-9a-f]{8}$`)
 
-// notFoundPageForSegment picks the pretty 404 page a GET answers with, by what the segment
-// could have been: an eight-hex segment names no bin, so bin not found; every other segment
-// cannot even name a bin, so page not found.
-func notFoundPageForSegment(seg string) hostedPage {
-	if binHashRE.MatchString(seg) {
-		return nfBinNotFound
+// writeErrPage renders one of internal/errpage's 404 templates with the shared BrandCSS and
+// ThemeJS and answers 404 HTML.
+func (s *server) writeErrPage(w http.ResponseWriter, r *http.Request, render func(io.Writer, errpage.Data) error, binHash string) {
+	var buf bytes.Buffer
+	if err := render(&buf, errpage.Data{
+		BrandCSS: brandCSS,
+		ThemeJS:  themeScript,
+		BinHash:  binHash,
+	}); err != nil {
+		log.Printf("render 404 %s: %v", r.URL.Path, err)
+		http.Error(w, "not found", http.StatusNotFound)
+		return
 	}
-	return nfPageNotFound
-}
-
-// writeNotFoundPage answers a GET that found nothing with the named pretty 404 page: 404
-// status, the branded shell, the cause named in its message.
-func (s *server) writeNotFoundPage(w http.ResponseWriter, r *http.Request, page hostedPage) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(http.StatusNotFound)
-	io.WriteString(w, s.expandDoc(page, r))
+	w.Write(buf.Bytes())
+}
+
+// writeBinNotFound answers a GET for a missing eight-hex bin with the bin-not-found 404 page.
+func (s *server) writeBinNotFound(w http.ResponseWriter, r *http.Request) {
+	s.writeErrPage(w, r, errpage.RenderBinNotFound, "")
+}
+
+// writeBinContentNotFound answers a GET for a missing path inside an existing bin with the
+// bin-content-not-found 404 page, linking back to /<hash>/.
+func (s *server) writeBinContentNotFound(w http.ResponseWriter, r *http.Request, hash string) {
+	s.writeErrPage(w, r, errpage.RenderBinContentNotFound, hash)
+}
+
+// writePageNotFound answers a GET for an unrecognized non-bin path with the page-not-found
+// 404 page.
+func (s *server) writePageNotFound(w http.ResponseWriter, r *http.Request) {
+	s.writeErrPage(w, r, errpage.RenderPageNotFound, "")
+}
+
+// writeNotFoundForSegment picks the pretty 404 page a GET answers with, by what the segment
+// could have been: an eight-hex segment names no bin, so bin not found; every other segment
+// cannot even name a bin, so page not found.
+func (s *server) writeNotFoundForSegment(w http.ResponseWriter, r *http.Request, seg string) {
+	if binHashRE.MatchString(seg) {
+		s.writeBinNotFound(w, r)
+		return
+	}
+	s.writePageNotFound(w, r)
 }
 
 // binRoutes serves GET, PUT and DELETE under one bin hash. PATCH retired here when the bin
@@ -293,11 +335,11 @@ func (s *server) getFile(w http.ResponseWriter, r *http.Request, hash, sub strin
 	bin, ok, err := s.store.GetBin(hash)
 	if err != nil {
 		log.Printf("get bin %q: %v", hash, err)
-		s.writeNotFoundPage(w, r, notFoundPageForSegment(hash))
+		s.writeNotFoundForSegment(w, r, hash)
 		return
 	}
 	if !ok {
-		s.writeNotFoundPage(w, r, notFoundPageForSegment(hash))
+		s.writeNotFoundForSegment(w, r, hash)
 		return
 	}
 	if !s.binAuthorized(w, r, bin, false) {
@@ -426,7 +468,7 @@ func (s *server) serveBinNotFound(w http.ResponseWriter, r *http.Request, hash s
 		w.Write(fallback)
 		return
 	}
-	s.writeNotFoundPage(w, r, nfBinContentNotFound)
+	s.writeBinContentNotFound(w, r, hash)
 }
 
 func (s *server) putFile(w http.ResponseWriter, r *http.Request, hash, sub string) {
@@ -723,7 +765,6 @@ func (s *server) renderFrontPage(w http.ResponseWriter, r *http.Request) {
 	if err := frontpage.Render(&buf, frontpage.Data{
 		Base:      s.frontBase(r),
 		Logo:      sandbin.LogoSVG,
-		LogoDark:  logoDarkInline,
 		BrandCSS:  brandCSS,
 		ThemeJS:   themeScript,
 		Version:   version.String(),

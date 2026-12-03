@@ -147,23 +147,6 @@ func buildDocsHub() hostedPage {
 	return hostedPage{title: "Sandbin usage docs", html: pageHTML, tmpl: parseDocTemplate("docs hub", pageHTML)}
 }
 
-// notFoundPage builds one of the pretty 404 pages: the same branded shell as the docs pages —
-// brandCSS, the theme script, the footer toggle, the logo twins, the breadcrumb, and the
-// footer — carrying a 404 heading and the cause named by the message.
-func notFoundPage(message string) hostedPage {
-	body := "<h1>404 Not Found</h1>\n" +
-		"<p class=\"tagline\">" + message + "</p>\n" +
-		"<p><a href=\"/\">Back to the home page</a></p>\n"
-	pageHTML := docShell("404 Not Found", body, "")
-	return hostedPage{title: "404 Not Found", html: pageHTML, tmpl: parseDocTemplate("404 page", pageHTML)}
-}
-
-var (
-	nfBinNotFound        = notFoundPage("bin not found")
-	nfBinContentNotFound = notFoundPage("bin content not found")
-	nfPageNotFound       = notFoundPage("page not found")
-)
-
 // renderUsageDoc parses one embedded markdown file and returns its H1 text and its rendered
 // body HTML: heading ids added, doc links rewritten, the rest as the engine wrote it.
 func renderUsageDoc(raw []byte) (title, body string) {
@@ -358,9 +341,6 @@ color:var(--sandbin-purple);border-radius:4px;padding:0.25em;line-height:0;curso
 .block-copy:hover,.block-copy:focus-visible{color:var(--sandbin-amber)}
 .block-copy svg{width:1.05rem;height:1.05rem;display:block}
 .block-copy.copied{color:var(--sb-ok);border-color:var(--sb-ok)}
-.logo-dark{display:none}
-:root[data-theme="dark"] .logo-dark{display:block}
-:root[data-theme="dark"] .wordmark:not(.logo-dark){display:none}
 svg.theme-sun,svg.theme-moon{display:none}
 :root[data-theme-choice="light"] .theme-auto,:root[data-theme-choice="dark"] .theme-auto{display:none}
 :root[data-theme-choice="light"] .theme-sun{display:block}
@@ -373,8 +353,8 @@ width:1.6rem;height:1.6rem;color:var(--sb-faint)}
 // themeScript is the head script every themed page runs before paint: it reads the visitor's
 // persisted choice from localStorage and names it on the document element as data-theme-choice
 // — auto, light, or dark — while data-theme keeps naming the resolved theme, so the CSS
-// variables and the logo twins resolve before the first frame and every existing dark rule
-// stays. An absent or unrecognized stored value (the old servers' "auto" included) resolves
+// variables (including the inline SVG logo and error-icon fills) resolve before the first
+// frame. An absent or unrecognized stored value (the old servers' "auto" included) resolves
 // to auto, which follows the OS prefers-color-scheme. It also defines the toggle the footer
 // button calls, which cycles the choice auto → light → dark → auto and persists the new one.
 const themeScript = `(function () {
@@ -400,27 +380,11 @@ function sandbinToggleTheme() {
 // one picked by the data-theme-choice rules in brandCSS, calling the theme script's cycle.
 const themeToggleButton = `<button type="button" class="icon-link theme-toggle" title="cycle theme: auto, light, dark" aria-label="Cycle theme: auto, light, or dark" onclick="sandbinToggleTheme()"><svg class="theme-auto" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/></svg><svg class="theme-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg><svg class="theme-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg></button>`
 
-// logoDarkInline is the dark wordmark with every id in it — and every url(#…) that points at
-// one — prefixed: every page inlines the light logo first and the dark twin beside it, and the
-// two files name their masks, clips, and groups alike, so url(#…) binds the visible dark twin to
-// the hidden light logo's defs and its cutout masks are dropped. The prefix gives the twin its
-// own names; the /docs/assets route still serves the repo file raw.
-var logoDarkInline = prefixLogoIDs(sandbin.LogoDarkSVG)
-
-// prefixLogoIDs renames every id in an inline SVG and every url(#…) that points at one.
-func prefixLogoIDs(svg string) string {
-	svg = strings.ReplaceAll(svg, `id="`, `id="logo-dark-`)
-	return strings.ReplaceAll(svg, `url(#`, `url(#logo-dark-`)
-}
-
 // logoBlock is the embedded wordmark markup, inlined verbatim inside a sized wrapper: the
-// SVG's own width/height=100% and viewBox scale to that wrapper, and its <style> keeps the
-// web font its @import names. It emits the light logo and a dark twin carrying logo-dark,
-// which the data-theme rules in brandCSS swap between; the dark twin is the id-prefixed
-// logoDarkInline, so the two copies' defs never collide.
+// SVG's own width/height=100% and viewBox scale to that wrapper, and its CSS classes bind to
+// --sandbin-purple and --sandbin-amber so a single inline SVG adapts to light and dark themes.
 func logoBlock(class string) string {
-	return "<div class=\"" + class + "\">" + sandbin.LogoSVG + "</div>" +
-		"<div class=\"" + class + " logo-dark\">" + logoDarkInline + "</div>"
+	return "<div class=\"" + class + "\">" + sandbin.LogoSVG + "</div>"
 }
 
 // docCopyJS wraps every code block under <main> with a copy button, the landing page's
@@ -484,21 +448,22 @@ const docCopyJS = `<script>
 </script>
 `
 
-// docShell wraps one rendered body in the branded page: the logo, the icon nav — home, docs,
-// and the fixed GitHub door — then the body inside a <main> that fills the viewport, then the
-// powered-by footer naming this build's version and carrying the theme toggle at its
 // docsBreadcrumb is the line every docs page puts under the header bar: Home and
 // Documentations, both live links, the current page's own name left out on purpose.
 const docsBreadcrumb = "<nav class=\"breadcrumb\" aria-label=\"Breadcrumb\"><a href=\"/\">Home</a> › <a href=\"/docs\">Documentations</a></nav>\n"
 
-// right-most corner. The breadcrumb string lands between the header and the main on the docs
-// pages; the 404 shells pass it empty — a bin 404 is not under the Documentation.
+// docShell wraps one rendered body in the branded page: the favicon link, brandCSS,
+// themeScript, the logo and icon nav — home, docs, and the fixed GitHub door — an optional
+// breadcrumb (present on docs pages, empty on .md/.ansi bin previews), the body inside a
+// <main> that fills the viewport, and the powered-by footer naming this build's version and
+// carrying the theme toggle at its right-most corner.
 func docShell(title, bodyHTML, breadcrumb string) string {
 	var b strings.Builder
 	b.WriteString("<!doctype html>\n<html lang=\"en\">\n<head>\n")
 	b.WriteString("<meta charset=\"utf-8\">\n")
 	b.WriteString("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n")
 	b.WriteString("<title>" + html.EscapeString(title) + "</title>\n")
+	b.WriteString("<link rel=\"icon\" type=\"image/svg+xml\" href=\"/favicon.svg\">\n")
 	b.WriteString("<style>\n" + brandCSS + "</style>\n")
 	b.WriteString("<script>\n" + themeScript + "</script>\n")
 	b.WriteString("</head>\n<body>\n")
@@ -613,7 +578,7 @@ func (s *server) serveDocs(w http.ResponseWriter, r *http.Request) {
 		writeDocsPage(w, s.expandDoc(page, r))
 		return
 	}
-	s.writeNotFoundPage(w, r, nfPageNotFound)
+	s.writePageNotFound(w, r)
 }
 
 // writeDocsPage answers one rendered page: the body is already the complete HTML, cached at

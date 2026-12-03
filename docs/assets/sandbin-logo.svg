@@ -12,8 +12,8 @@
     <!-- License URL: https://openfontlicense.org                            -->
     <!-- =================================================================== -->
     <style>
-      .brand-purple { fill: #4E1680; }
-      .brand-amber { fill: #EA9B25; }
+      .brand-purple { fill: var(--sandbin-purple, #4E1680); }
+      .brand-amber { fill: var(--sandbin-amber, #EA9B25); }
     </style>
 
     <!-- =================================================================== -->

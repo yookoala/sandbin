@@ -18,6 +18,8 @@ import (
 	"text/template"
 	"time"
 
+	"github.com/yookoala/sandbin"
+	"github.com/yookoala/sandbin/internal/errpage"
 	"github.com/yookoala/sandbin/internal/version"
 )
 
@@ -242,6 +244,88 @@ func TestRobotsTxt(t *testing.T) {
 	}
 }
 
+func TestFaviconRoute(t *testing.T) {
+	h := newTestServer(t, "test-key")
+
+	raw, err := os.ReadFile(filepath.Join("..", "..", "docs", "assets", "sandbin-favicon.svg"))
+	if err != nil {
+		t.Fatalf("read repo favicon: %v", err)
+	}
+	if sandbin.FaviconSVG != string(raw) {
+		t.Error("sandbin.FaviconSVG is not byte-equal to docs/assets/sandbin-favicon.svg")
+	}
+
+	rec := get(t, h, "/favicon.svg")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /favicon.svg = %d, want %d; body %q", rec.Code, http.StatusOK, rec.Body.String())
+	}
+	if ct := rec.Header().Get("Content-Type"); ct != "image/svg+xml" {
+		t.Errorf("Content-Type = %q, want image/svg+xml", ct)
+	}
+	body := rec.Body.String()
+	if body != string(raw) {
+		t.Errorf("GET /favicon.svg is not byte-equal to docs/assets/sandbin-favicon.svg")
+	}
+	for _, want := range []string{
+		`viewBox="216 220 558 558"`,
+		".brand-purple { fill: var(--sandbin-purple, #4E1680); }",
+		".brand-amber { fill: var(--sandbin-amber, #EA9B25); }",
+		"@media (prefers-color-scheme: dark)",
+		"#E2C2FF",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("favicon SVG missing %q", want)
+		}
+	}
+	if strings.Contains(body, "brand-wordmark") {
+		t.Error("favicon SVG should not include #brand-wordmark text paths")
+	}
+
+	req := httptest.NewRequest(http.MethodHead, "/favicon.svg", nil)
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Errorf("HEAD /favicon.svg = %d, want %d", rec.Code, http.StatusOK)
+	}
+	if ct := rec.Header().Get("Content-Type"); ct != "image/svg+xml" {
+		t.Errorf("HEAD /favicon.svg Content-Type = %q, want image/svg+xml", ct)
+	}
+
+	for _, method := range []string{http.MethodPost, http.MethodPut, http.MethodDelete, http.MethodPatch, http.MethodOptions} {
+		req := httptest.NewRequest(method, "/favicon.svg", nil)
+		req.Header.Set("X-API-Key", "test-key")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusMethodNotAllowed {
+			t.Errorf("%s /favicon.svg = %d, want %d", method, rec.Code, http.StatusMethodNotAllowed)
+		}
+	}
+
+	// Wrong-key requests to /favicon.svg never charge the lockout table.
+	for range 3 {
+		if rec := getFrom(t, h, "198.51.100.8:1234", "/favicon.svg", "wrong"); rec.Code != http.StatusOK {
+			t.Errorf("GET /favicon.svg with wrong key = %d, want %d", rec.Code, http.StatusOK)
+		}
+	}
+	var rows int
+	if err := h.store.db.QueryRow(`SELECT COUNT(*) FROM ip_blocks`).Scan(&rows); err != nil {
+		t.Fatalf("count ip_blocks rows: %v", err)
+	}
+	if rows != 0 {
+		t.Errorf("ip_blocks rows after wrong-key favicon GETs = %d, want 0", rows)
+	}
+
+	// A bin may still store and serve its own favicon.svg untouched.
+	base := createTestBin(t, h, "test-key")
+	const binFavicon = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><circle cx="4" cy="4" r="3"/></svg>`
+	if rec := put(t, h, base+"favicon.svg", "test-key", binFavicon); rec.Code != http.StatusCreated {
+		t.Fatalf("PUT bin favicon.svg = %d; body %q", rec.Code, rec.Body.String())
+	}
+	if rec := get(t, h, base+"favicon.svg"); rec.Code != http.StatusOK || rec.Body.String() != binFavicon {
+		t.Errorf("GET bin favicon.svg = %d %q, want %q", rec.Code, rec.Body.String(), binFavicon)
+	}
+}
+
 func TestFrontPageAtRoot(t *testing.T) {
 	h := newTestServer(t, "test-key")
 
@@ -260,11 +344,14 @@ func TestFrontPageAtRoot(t *testing.T) {
 	// what the examples echo.
 	for _, want := range []string{
 		"<title>This is a Sandbin instance</title>",
+		`<link rel="icon" type="image/svg+xml" href="/favicon.svg">`,
 		"<h1 id=\"this-is-a-sandbin-instance\">This is a Sandbin instance</h1>",
 		"A small preview service for AI agents to show you HTML+JS+CSS interactive",
 		"preview / presentation or ANSI design mock up.</p>",
 		"Learn more about Sandbin on <a href=\"https://github.com/yookoala/sandbin\">GitHub</a>",
 		"<svg xmlns=\"http://www.w3.org/2000/svg\"",
+		sandbin.LogoSVG,
+		"var(--sandbin-purple, #4E1680)",
 		"<h2 id=\"tell-your-agent-to-use-this\">Tell Your Agent to use This</h2>",
 		"<p>Tell me what harness you are using:</p>",
 		"<p>Run this command in your terminal:</p>",
@@ -298,11 +385,10 @@ func TestFrontPageAtRoot(t *testing.T) {
 		"<a class=\"icon-link\" href=\"/docs\"",
 		"aria-label=\"Documentation\"",
 		"aria-label=\"Source on GitHub\"",
-		// The dark theme: the toggle button in the footer, the head script that defines its
-		// function, and the dark wordmark twin beside the light one.
+		// The dark theme: the toggle button in the footer and the head script that defines its
+		// function; the single inline SVG logo adapts through CSS variables.
 		"class=\"icon-link theme-toggle\"",
 		"function sandbinToggleTheme() {",
-		"logo-dark",
 		"role=\"combobox\"",
 		"role=\"listbox\"",
 		"JSON.parse(document.getElementById(\"harness-data\").textContent)",
@@ -348,6 +434,8 @@ func TestFrontPageAtRoot(t *testing.T) {
 		"<h2 id=\"the-hosted-docs\">The hosted docs",
 		"href=\"/docs/sandbin.html\"",
 		"href=\"/docs/sandbin-client.html\"",
+		"logo-dark",
+		sandbin.LogoDarkSVG,
 	} {
 		if strings.Contains(body, gone) {
 			t.Errorf("front page still carries %q in:\n%s", gone, body)
@@ -879,20 +967,37 @@ func TestGetUnknownBin(t *testing.T) {
 	checkPrettyNotFoundPage(t, rec.Body.String(), "bin not found")
 }
 
-// checkPrettyNotFoundPage pins the branded shell every pretty 404 page carries: the doctype,
-// the 404 title and heading, the cause message, the theme script, and the powered-by footer.
+// checkPrettyNotFoundPage pins the simplified, headerless/footerless 404 page rendered by
+// internal/errpage: doctype, title, SVG favicon link, BrandCSS variables, ThemeJS boot
+// script, inline SVG illustration, 404 heading, and exact cause tagline — with no header,
+// footer, docs breadcrumb, or retired logo-dark twin.
 func checkPrettyNotFoundPage(t *testing.T, body, message string) {
 	t.Helper()
 	for _, want := range []string{
 		"<!doctype html>",
 		"<title>404 Not Found</title>",
+		`<link rel="icon" type="image/svg+xml" href="/favicon.svg">`,
+		"--sandbin-purple:#4E1680",
+		`:root[data-theme="dark"]`,
+		"sandbinToggleTheme",
+		"<svg ",
 		"<h1>404 Not Found</h1>",
 		"<p class=\"tagline\">" + message + "</p>",
-		"sandbinToggleTheme",
-		"Powered by Sandbin | version:",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("404 page missing %q in:\n%s", want, body)
+		}
+	}
+	for _, gone := range []string{
+		"<header",
+		"<footer",
+		`<nav class="breadcrumb"`,
+		"logo-dark",
+		"Powered by Sandbin | version:",
+		"fonts.googleapis.com",
+	} {
+		if strings.Contains(body, gone) {
+			t.Errorf("404 page unexpectedly carries %q in:\n%s", gone, body)
 		}
 	}
 }
@@ -900,37 +1005,55 @@ func checkPrettyNotFoundPage(t *testing.T, body, message string) {
 // TestPrettyNotFoundPages is the 404 matrix: a GET that finds nothing answers a branded
 // 404 Not Found page named by cause — bin not found for an eight-hex segment that names no
 // bin, bin content not found for a path inside an existing bin the bin does not hold, and
-// page not found for a path that cannot name a bin. The bin's own 404.html still wins, and
-// every page carries the docs shell and theme.
+// page not found for a path that cannot name a bin. Each cause carries its distinct inline
+// SVG illustration, bin content not found links back to the bin home, and a bin's own
+// 404.html still wins.
 func TestPrettyNotFoundPages(t *testing.T) {
 	h := newTestServer(t, "test-key")
 
 	// An eight-hex segment that names no bin answers "bin not found", at the base and for a
-	// sub path.
+	// sub path, paired with the dug-hole icon.
 	for _, p := range []string{"/deadbeef", "/deadbeef/notes.md"} {
 		rec := get(t, h, p)
 		if rec.Code != http.StatusNotFound {
 			t.Fatalf("GET %s = %d, want %d; body %q", p, rec.Code, http.StatusNotFound, rec.Body.String())
 		}
-		checkPrettyNotFoundPage(t, rec.Body.String(), "bin not found")
+		body := rec.Body.String()
+		checkPrettyNotFoundPage(t, body, "bin not found")
+		if !strings.Contains(body, errpage.IconDugHoleSVG) {
+			t.Errorf("GET %s missing dug-hole SVG icon", p)
+		}
 	}
 
 	// Near-miss hashes — seven, nine, upper-case, and a non-hex letter — cannot name a bin,
-	// so they answer "page not found".
+	// so they answer "page not found", paired with the tipped-bucket icon.
 	for _, p := range []string{"/deadbee", "/deadbeef1", "/DEADBEEF", "/deadbeeg"} {
 		rec := get(t, h, p)
 		if rec.Code != http.StatusNotFound {
 			t.Fatalf("GET %s = %d, want %d; body %q", p, rec.Code, http.StatusNotFound, rec.Body.String())
 		}
-		checkPrettyNotFoundPage(t, rec.Body.String(), "page not found")
+		body := rec.Body.String()
+		checkPrettyNotFoundPage(t, body, "page not found")
+		if !strings.Contains(body, errpage.IconTippedBucketSVG) {
+			t.Errorf("GET %s missing tipped-bucket SVG icon", p)
+		}
 	}
 
-	// A path inside an existing bin the bin does not hold answers "bin content not found".
+	// A path inside an existing bin the bin does not hold answers "bin content not found",
+	// paired with the empty-bucket icon and an Open bin home link to the bin's base path.
 	base := createTestBin(t, h, "test-key")
 	if rec := get(t, h, base+"missing.md"); rec.Code != http.StatusNotFound {
 		t.Fatalf("GET %smissing.md = %d, want %d; body %q", base, rec.Code, http.StatusNotFound, rec.Body.String())
 	} else {
-		checkPrettyNotFoundPage(t, rec.Body.String(), "bin content not found")
+		body := rec.Body.String()
+		checkPrettyNotFoundPage(t, body, "bin content not found")
+		if !strings.Contains(body, errpage.IconEmptyBucketSVG) {
+			t.Errorf("GET %smissing.md missing empty-bucket SVG icon", base)
+		}
+		wantBinHome := `href="` + base + `">Open bin home</a>`
+		if !strings.Contains(body, wantBinHome) {
+			t.Errorf("GET %smissing.md missing %q in:\n%s", base, wantBinHome, body)
+		}
 	}
 
 	// A bin holding a 404.html answers its own file for an unmatched path: the fallback
@@ -1250,6 +1373,7 @@ func TestANSIFileIsRendered(t *testing.T) {
 	for _, want := range []string{
 		"<!doctype html>",
 		"<title>report.ansi</title>",
+		`<link rel="icon" type="image/svg+xml" href="/favicon.svg">`,
 		"--sandbin-purple:#4E1680",
 		"Powered by Sandbin | version:",
 		"<a class=\"copy\" href=\"?raw=1\" download>Download</a>",
@@ -1261,6 +1385,9 @@ func TestANSIFileIsRendered(t *testing.T) {
 	}
 	if strings.Contains(page, "<nav class=\"breadcrumb\"") {
 		t.Errorf("the ANSI preview page carries a docs breadcrumb it does not belong under:\n%s", page)
+	}
+	if strings.Contains(page, "logo-dark") {
+		t.Errorf("the ANSI preview page still carries a retired logo-dark twin")
 	}
 }
 
@@ -1288,6 +1415,7 @@ func TestMarkdownPreviewPage(t *testing.T) {
 	for _, want := range []string{
 		"<!doctype html>",
 		"<title>notes.md</title>",
+		`<link rel="icon" type="image/svg+xml" href="/favicon.svg">`,
 		"--sandbin-purple:#4E1680",
 		"<h1>Notes</h1>",
 		"<a href=\"other.md\">other.md</a>",
@@ -1309,6 +1437,9 @@ func TestMarkdownPreviewPage(t *testing.T) {
 	}
 	if strings.Contains(page, "<nav class=\"breadcrumb\"") {
 		t.Errorf("the markdown preview page carries a docs breadcrumb it does not belong under:\n%s", page)
+	}
+	if strings.Contains(page, "logo-dark") {
+		t.Errorf("the markdown preview page still carries a retired logo-dark twin")
 	}
 }
 

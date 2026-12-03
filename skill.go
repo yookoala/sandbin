@@ -24,15 +24,21 @@ var InstallScript string
 //go:embed docs/usages/*.md
 var UsageDocs embed.FS
 
-// LogoSVG is the markup of docs/assets/sandbin-logo.svg. The landing page and the hosted
-// docs pages inline it straight into the HTML rather than loading it through an <img>,
-// because an image fetched that way cannot load the web font its own <style> imports.
+// LogoSVG is the markup of docs/assets/sandbin-logo.svg. Its CSS classes bind to
+// --sandbin-purple and --sandbin-amber with light-mode fallbacks, so rendered pages inline
+// it once and let :root[data-theme="dark"] recolor it without duplicating a dark twin.
 //
 //go:embed docs/assets/sandbin-logo.svg
 var LogoSVG string
 
-// LogoDarkSVG is the markup of docs/assets/sandbin-logo-dark.svg, the dark-theme wordmark:
-// the same logo calibrated for a dark canvas, shown where the light one is hidden.
+// LogoDarkSVG is the markup of docs/assets/sandbin-logo-dark.svg, the standalone dark-theme
+// wordmark kept for external dark contexts and direct asset links.
 //
 //go:embed docs/assets/sandbin-logo-dark.svg
 var LogoDarkSVG string
+
+// FaviconSVG is the markup of docs/assets/sandbin-favicon.svg, the 1:1 square mark served at
+// /favicon.svg for Sandbin's own pages.
+//
+//go:embed docs/assets/sandbin-favicon.svg
+var FaviconSVG string
