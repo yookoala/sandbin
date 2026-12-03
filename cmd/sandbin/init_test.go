@@ -635,7 +635,7 @@ func TestInitRerunOnInitializedProjectRefuses(t *testing.T) {
 	if err == nil {
 		t.Fatalf("re-init without --reinit succeeded, want the refusal")
 	}
-	want := "sandbin-client: .sandbin.yaml is already initialized for " + url1 +
+	want := "sandbin: .sandbin.yaml is already initialized for " + url1 +
 		": pass --reinit to overwrite it, or delete the file to start over\n"
 	if stderr != want {
 		t.Errorf("stderr = %q, want the refusal word-for-word:\n%q", stderr, want)
@@ -655,7 +655,7 @@ func TestInitRerunOnInitializedProjectRefuses(t *testing.T) {
 func TestInitRerunFlagsAreNotConsent(t *testing.T) {
 	f := newFake(t, "test-key")
 	url1, cfgRaw, gitRaw, seen := initializedProject(t, f)
-	wantRefusal := "sandbin-client: .sandbin.yaml is already initialized for " + url1 +
+	wantRefusal := "sandbin: .sandbin.yaml is already initialized for " + url1 +
 		": pass --reinit to overwrite it, or delete the file to start over\n"
 
 	stdout, stderr, err := runClient(t, nil, "init", "--url", url1, "--api-key", "wrong-key")
@@ -685,7 +685,7 @@ func TestInitRerunNewFlagUrlIsNotConsent(t *testing.T) {
 	if err == nil {
 		t.Fatalf("init --url over an initialized project succeeded, want the refusal")
 	}
-	want := "sandbin-client: .sandbin.yaml is already initialized for " + url1 +
+	want := "sandbin: .sandbin.yaml is already initialized for " + url1 +
 		": pass --reinit to overwrite it, or delete the file to start over\n"
 	if stderr != want {
 		t.Errorf("stderr = %q, want the refusal naming the existing url word-for-word:\n%q", stderr, want)
@@ -718,7 +718,7 @@ func TestInitGuardAsksAtTerminal(t *testing.T) {
 			if err != nil {
 				t.Fatalf("guarded init: %v; stderr %s", err, stderr)
 			}
-			wantWarn := "sandbin-client: warning: .sandbin.yaml is already initialized for " + url1 + "\n"
+			wantWarn := "sandbin: warning: .sandbin.yaml is already initialized for " + url1 + "\n"
 			if stderr != wantWarn {
 				t.Errorf("stderr = %q, want the warning word-for-word:\n%q", stderr, wantWarn)
 			}

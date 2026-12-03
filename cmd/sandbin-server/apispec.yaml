@@ -61,7 +61,7 @@ securitySchemes:
 
 securityMappings:
   - functionNameRegex: ^withAPIKey$
-    pkgRegex: github\.com/yookoala/sandbin/cmd/sandbin$
+    pkgRegex: github\.com/yookoala/sandbin/cmd/sandbin-server$
     schemes:
       - apiKey: []
 
@@ -107,7 +107,7 @@ framework:
       handlerArgIndex: 1
       recvTypeRegex: ^net/http(\.\*ServeMux)?$
       callerRecvTypePatterns:
-        - github\.com/yookoala/sandbin/cmd/sandbin\.\*server
+        - github\.com/yookoala/sandbin/cmd/sandbin-server\.\*server
     - callRegex: ^Handle$
       pathFromArg: true
       handlerFromArg: true
@@ -117,7 +117,7 @@ framework:
       handlerArgIndex: 1
       recvTypeRegex: ^net/http(\.\*ServeMux)?$
       callerRecvTypePatterns:
-        - github\.com/yookoala/sandbin/cmd/sandbin\.\*server
+        - github\.com/yookoala/sandbin/cmd/sandbin-server\.\*server
   responsePatterns:
     - callRegex: ^writeJSON$
       statusFromArg: true
@@ -126,7 +126,7 @@ framework:
       typeArgIndex: 2
       deref: true
       callerPkgPatterns:
-        - github\.com/yookoala/sandbin/cmd/sandbin$
+        - github\.com/yookoala/sandbin/cmd/sandbin-server$
       functionNameRegex: ^(apiHealth|apiCreateBin|apiListBins|apiInspectBin|apiPatchBin|apiDeleteBin|apiKeyCheck|apiIndex)$
     # writeAPIError is the API surface's refusal writer: every status it answers carries the
     # JSON envelope {"status":"error","code":<status>,"message":<sentence>}. The call takes no
@@ -134,7 +134,7 @@ framework:
     # correction 11 supplies the envelope's component and media type. decodeBinRequest is named
     # here because its request-shape 400s answer through it.
     - callRegex: ^writeAPIError$
-      recvTypeRegex: github\.com/yookoala/sandbin/cmd/sandbin\.\*server
+      recvTypeRegex: github\.com/yookoala/sandbin/cmd/sandbin-server\.\*server
       statusFromArg: true
       statusArgIndex: 1
       typeArgIndex: -1
@@ -185,5 +185,5 @@ framework:
       paramIn: multipart
 
 # No exclude: block on purpose: apispec v0.5.11 ignores this config's exclude: packages
-# entry. The exclusion that works is the -exclude-package sandbin-client CLI flag on the
+# entry. The exclusion that works is the -exclude-package sandbin CLI flag on the
 # make openapi line.

@@ -13,8 +13,8 @@ LDFLAGS = '-s -w -X "github.com/yookoala/sandbin/internal/version.Value=$(VERSIO
 
 build:
 	mkdir -p dist
+	go build -trimpath -ldflags $(LDFLAGS) -o dist/sandbin-server ./cmd/sandbin-server
 	go build -trimpath -ldflags $(LDFLAGS) -o dist/sandbin ./cmd/sandbin
-	go build -trimpath -ldflags $(LDFLAGS) -o dist/sandbin-client ./cmd/sandbin-client
 
 test:
 	@unformatted=$$(gofmt -l .); \
@@ -48,9 +48,9 @@ openapi:
 	  echo "openapi: the pinned generator is apispec v0.5.11 — install it with:" >&2; \
 	  echo "  go install github.com/ehabterra/apispec/cmd/apispec@v0.5.11" >&2; \
 	  echo "this machine reports:" >&2; apispec -version 2>&1 >&2; exit 1; }
-	apispec -dir cmd/sandbin -c cmd/sandbin/apispec.yaml -o openapi.raw.tmp.json -exclude-package sandbin-client
-	jq -f cmd/sandbin/openapi-fix.jq openapi.raw.tmp.json > openapi.tmp.json
-	mv openapi.tmp.json cmd/sandbin/openapi.json
+	apispec -dir cmd/sandbin-server -c cmd/sandbin-server/apispec.yaml -o openapi.raw.tmp.json -exclude-package sandbin
+	jq -f cmd/sandbin-server/openapi-fix.jq openapi.raw.tmp.json > openapi.tmp.json
+	mv openapi.tmp.json cmd/sandbin-server/openapi.json
 	@rm openapi.raw.tmp.json
 
 # make release TAG=v0.3.0 records the tag; it commits, tags and stops. Pushing stays human.

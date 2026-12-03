@@ -11,17 +11,17 @@ COPY docs ./docs
 # value leaves go build to report what the tree itself knows. The inner quotes survive cmd/go's
 # quoted split, so a value with a space and a hash arrives whole.
 ARG SANDBIN_VERSION=
-RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w -X \"github.com/yookoala/sandbin/internal/version.Value=${SANDBIN_VERSION}\"" -o /out/sandbin ./cmd/sandbin
+RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w -X \"github.com/yookoala/sandbin/internal/version.Value=${SANDBIN_VERSION}\"" -o /out/sandbin-server ./cmd/sandbin-server
 
 FROM docker.io/library/alpine:3.22
 RUN apk add --no-cache mailcap && adduser -D -u 1000 sandbin && mkdir -p /data && chown sandbin:sandbin /data
 WORKDIR /data
 ENV SANDBIN_DB=/data/sandbin.db
-COPY --from=build /out/sandbin /usr/local/bin/sandbin
+COPY --from=build /out/sandbin-server /usr/local/bin/sandbin-server
 USER 1000:1000
 EXPOSE 8080
 VOLUME /data
-ENTRYPOINT ["/usr/local/bin/sandbin"]
+ENTRYPOINT ["/usr/local/bin/sandbin-server"]
 CMD ["serve", "--db", "/data/sandbin.db"]
 # podman drops this line when it builds the default OCI format; deploy/sandbin.container and
 # the run command in docs/usages/sandbin-podman.md carry the same probe as --health-cmd,

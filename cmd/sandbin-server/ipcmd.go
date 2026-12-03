@@ -63,7 +63,7 @@ func ipCommand(stdout, stderr io.Writer, hook cli.OnUsageErrorFunc) *cli.Command
 // verb and it runs the whole app. Every failure is reported on stderr; runIP's caller only
 // maps the error to an exit code.
 func runIP(args []string, stdout, stderr io.Writer) error {
-	return newServerApp(stdout, stderr).Run(append([]string{"sandbin", "ip"}, args...))
+	return newServerApp(stdout, stderr).Run(append([]string{"sandbin-server", "ip"}, args...))
 }
 
 func ipList(dbPath, socketPath string, jsonOut bool, args []string, stdout, stderr io.Writer) error {

@@ -553,7 +553,7 @@ func TestIPShowHelpIsNotAFailure(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ip show --help: %v (stderr %q), want no error", err, stderr)
 	}
-	if !strings.Contains(stdout, "sandbin ip show") || !strings.Contains(stdout, "--db") {
+	if !strings.Contains(stdout, "sandbin-server ip show") || !strings.Contains(stdout, "--db") {
 		t.Errorf("ip show --help stdout = %q, want the flag list", stdout)
 	}
 	if !strings.Contains(stdout, "--socket") {
