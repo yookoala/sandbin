@@ -19,11 +19,11 @@ named release of the source is one `git checkout v0.4.3` away. You can also skip
 entirely: the Go module proxy serves any tagged release, and `go install` builds it for you:
 
 ```sh
+go install github.com/yookoala/sandbin/cmd/sandbin-server@v0.4.3
 go install github.com/yookoala/sandbin/cmd/sandbin@v0.4.3
-go install github.com/yookoala/sandbin/cmd/sandbin-client@v0.4.3
 ```
 
-Those land as `sandbin` and `sandbin-client` under `$GOPATH/bin`, and each reports its tag as
+Those land as `sandbin-server` and `sandbin` under `$GOPATH/bin`, and each reports its tag as
 its version string — a proxy-downloaded module zip has no git history to derive more from.
 
 ## Build the server
@@ -35,13 +35,13 @@ command builds both binaries:
 make
 ```
 
-That is `make build`: it stamps `dist/sandbin` and `dist/sandbin-client` with the version
+That is `make build`: it stamps `dist/sandbin-server` and `dist/sandbin` with the version
 string `scripts/version.sh` computes from the checkout. The other targets are the rest of the
 workflow: `make test` runs the five gates (`gofmt`, `go vet`, `go build`, `go test`,
 `go test -race`), `make container` builds the podman image carrying the same version string,
 `make release TAG=v0.4.3` records a release tag (it commits and tags, and never pushes), and
 `make version` prints the string `make build` would stamp. `VERSION='anything' make build`
-overrides the stamp. Plain `go build ./cmd/sandbin` works too, but its version string reports
+overrides the stamp. Plain `go build ./cmd/sandbin-server` works too, but its version string reports
 `dev (hash)` — an honest answer, since that build never asked git which tag it sits on.
 
 ## The `serve` subcommand
@@ -52,14 +52,14 @@ missing), binds the HTTP address named by `--addr`, and serves until stopped.
 The server needs an API key, and there are two ways to give it one. The flag:
 
 ```sh
-./dist/sandbin serve --api-key your-key
+./dist/sandbin-server serve --api-key your-key
 ```
 
 or the environment variable, which is the form the container and quadlet flows use:
 
 ```sh
 export SANDBIN_API_KEY=your-key
-./dist/sandbin serve
+./dist/sandbin-server serve
 ```
 
 The flag wins over the variable, and with neither set the server refuses to start. This key is

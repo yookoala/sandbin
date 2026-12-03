@@ -1,15 +1,14 @@
 # Using this instance with Agent skill
 
 This instance ships an agent skill (`skills/sandbin-preview/SKILL.md`) that teaches an agent to
-work with this server through `sandbin-client`: first-time `init` in a project directory,
-uploading files with `upload`, uploading a whole folder with `upload --archive`, reading a bin
-with `describe` and listing the instance's bins with `list`, and what the caps refuse. A `--json`
-flag on an `upload`, `delete`, `describe` or `list` run makes the client print a machine-readable
-JSON report of the run instead of the human lines. The
-skill keeps its own client binary: it tells the agent to build it into the skill folder with
-`GOBIN="$SKILL" go install
-github.com/yookoala/sandbin/cmd/sandbin-client@latest` and to always run `"$SKILL/sandbin-client"`
-from there.
+work with this server through `sandbin`: checking connectivity with `ping`, first-time
+`init` in a project directory, managing bins with `bins` (`create`, `list`, `info`, `edit`,
+`delete`), uploading files or folders with `bin upload`, inspecting files with `bin info`, and
+deleting files or folders with `bin delete`. A `--json` flag on any command makes the client
+print a machine-readable JSON report instead of the human lines, and `--color=[always|auto|no]`
+controls ANSI color output. The skill keeps its own client binary: it tells the agent to build
+it into the skill folder with `GOBIN="$SKILL" go install
+github.com/yookoala/sandbin/cmd/sandbin@latest` and to always run `"$SKILL/sandbin"` from there.
 
 ## General Install
 
@@ -30,7 +29,7 @@ is `@latest`, which resolves to the newest published tag. Without Go, or if that
 the installer says so, exits 0 anyway, and the skill builds the client on first use instead.
 
 With the client binary in place the installer also initializes the current directory. At a
-terminal with `/dev/tty` available it runs `sandbin-client init --url {{ .Instance.URL }}`
+terminal with `/dev/tty` available it runs `sandbin init --url {{ .Instance.URL }}`
 against the serving address, so the single question it asks is the API key — the url arrives
 with the installer, and in a fresh directory with `SANDBIN_API_KEY` already exported it asks
 nothing and stores only `sandbin_url`, the key staying in the environment. The
@@ -41,7 +40,7 @@ exits 0, because the skill files are installed regardless. Without a terminal no
 and the command is printed instead:
 
 ```sh
-# sandbin-installer: run "$HOME/.agents/skills/sandbin-preview/sandbin-client init --url {{ .Instance.URL }} --api-key YOUR_KEY" to finish setup
+# sandbin-installer: run "$HOME/.agents/skills/sandbin-preview/sandbin init --url {{ .Instance.URL }} --api-key YOUR_KEY" to finish setup
 ```
 
 so an agent or a CI job finishes the setup with that one line.

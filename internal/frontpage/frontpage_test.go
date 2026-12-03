@@ -589,7 +589,7 @@ func TestRenderFollowsTheHarnessSlice(t *testing.T) {
 
 // A hostile Base must stay inside the island as data: json.Marshal escapes < and >, so a
 // Base carrying </script> lands as \u003c/script\u003e and can never close the script element
-// it is written into. (A base that hostile is never produced by cmd/sandbin's frontBase,
+// it is written into. (A base that hostile is never produced by cmd/sandbin-server's frontBase,
 // which falls back to the placeholder — pinned in the handlers tests — but the island keeps
 // the escape even for a package caller that hands Render one directly.)
 func TestHostileBaseStaysInsideTheJSONIsland(t *testing.T) {

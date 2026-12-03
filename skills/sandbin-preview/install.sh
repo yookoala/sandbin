@@ -28,8 +28,8 @@ curl -fsSL "$BASE/skills/sandbin-preview/SKILL.md" -o "$DEST/sandbin-preview/SKI
 echo "installed $DEST/sandbin-preview/SKILL.md (from $BASE)"
 
 if command -v go >/dev/null 2>&1; then
-  if GOBIN="$DEST/sandbin-preview" go install github.com/yookoala/sandbin/cmd/sandbin-client@{{.ClientVersion}}; then
-    echo "installed $DEST/sandbin-preview/sandbin-client (go install)"
+  if GOBIN="$DEST/sandbin-preview" go install github.com/yookoala/sandbin/cmd/sandbin@{{.ClientVersion}}; then
+    echo "installed $DEST/sandbin-preview/sandbin (go install)"
   else
     echo "sandbin-installer: go install failed; the skill will build the client on first use" >&2
   fi
@@ -37,7 +37,7 @@ else
   echo "sandbin-installer: no go on PATH; the skill will build the client on first use" >&2
 fi
 
-CLIENT="$DEST/sandbin-preview/sandbin-client"
+CLIENT="$DEST/sandbin-preview/sandbin"
 if [ -x "$CLIENT" ]; then
   # init reads from /dev/tty on purpose: this script itself may arrive through
   # stdin (curl | bash), and an init reading that stdin would eat the rest of the

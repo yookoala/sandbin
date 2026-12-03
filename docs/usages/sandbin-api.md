@@ -336,7 +336,7 @@ traded its empty body on purpose for the success body every JSON answer carries 
 one answers `403 invalid API key` in the envelope and is charged
 exactly like a failed `POST /api/bins` — same lockout accounting — and nothing is created. The
 check stays a `POST` because `GET` never charges: a key check on `GET` would let anyone probe
-keys for free. `sandbin-client init` uses it to check a key before saving it (see [Building
+keys for free. `sandbin init` uses it to check a key before saving it (see [Building
 and Config](sandbin-client-init.md)).
 
 ```sh

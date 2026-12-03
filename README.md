@@ -30,8 +30,8 @@ columns for it the next time a `serve` opens it, so upgrading needs no manual st
 <summary>Run it directly — needs Go on the server machine</summary>
 
 ```sh
-make                                          # -> dist/sandbin and dist/sandbin-client
-SANDBIN_API_KEY=your-key ./dist/sandbin serve # listens on :8080
+make                                                 # -> dist/sandbin-server and dist/sandbin
+SANDBIN_API_KEY=your-key ./dist/sandbin-server serve # listens on :8080
 ```
 
 Flags, the API key settings, and version stamping: [Running the server](docs/usages/sandbin-serve.md).
@@ -66,7 +66,7 @@ cd ~/work/my-project
 curl -fsSL http://your-server:8080/skills/sandbin-preview/install.sh | bash
 ```
 
-It installs the agent skill and its `sandbin-client` binary into
+It installs the agent skill and its `sandbin` binary into
 `$HOME/.agents/skills/sandbin-preview`, and at a terminal asks for the API key once, saving it
 and the server address into that directory's `.sandbin.yaml`. Details:
 [the client docs](docs/usages/sandbin-client.md).

@@ -15,7 +15,7 @@
 // into the markup — the command widget's initial value, the combobox face's label and the
 // install-path box — so the no-JS page still shows the default row.
 //
-// The package holds no request logic: which base is safe to echo is decided in cmd/sandbin
+// The package holds no request logic: which base is safe to echo is decided in cmd/sandbin-server
 // (frontBase and its frontHostRE guard) and handed over as a finished string. Nothing here
 // escapes or reinterprets what it is given, which is why the engine is text/template rather
 // than html/template: every value is either a constant this repo owns or a host already
@@ -90,8 +90,8 @@ func DefaultHarnesses() []Harness {
 // wordmark markup (whose CSS classes adapt to the active theme variables); BrandCSS the
 // branding style the docs shell also uses; ThemeJS the theme script the page runs before
 // paint, which persists the visitor's choice and defines the toggle its nav button calls;
-// Version the version string the footer names, which cmd/sandbin supplies from
-// internal/version; Harnesses the harness table, which cmd/sandbin supplies as
+// Version the version string the footer names, which cmd/sandbin-server supplies from
+// internal/version; Harnesses the harness table, which cmd/sandbin-server supplies as
 // DefaultHarnesses() and a test may replace with its own rows.
 type Data struct {
 	Base      string

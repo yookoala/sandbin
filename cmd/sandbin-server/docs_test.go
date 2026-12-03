@@ -35,9 +35,9 @@ var wantDocTitles = map[string]string{
 	"sandbin-api.html":           "The HTTP API",
 	"sandbin-ip-blocking.html":   "IP Address Blocking",
 	"sandbin-podman.html":        "Running with podman",
-	"sandbin-client.html":        "sandbin-client — usage documentation",
+	"sandbin-client.html":        "sandbin — usage documentation",
 	"sandbin-client-init.html":   "Building and Config",
-	"sandbin-client-upload.html": "Upload previews with sandbin-client",
+	"sandbin-client-upload.html": "Upload previews with sandbin",
 	"sandbin-client-skill.html":  "Using this instance with Agent skill",
 }
 
@@ -422,7 +422,7 @@ func TestDocsLinksAreRewrittenToHTML(t *testing.T) {
 	client := get(t, h, "/docs/sandbin-client.html").Body.String()
 	rows := []string{
 		"<a href=\"sandbin-client-init.html\">Building and Config</a>",
-		"<a href=\"sandbin-client-upload.html\">Upload previews with sandbin-client</a>",
+		"<a href=\"sandbin-client-upload.html\">Upload previews with sandbin</a>",
 		"<a href=\"sandbin-client-skill.html\">Using this instance with Agent skill</a>",
 	}
 	at := -1
@@ -606,8 +606,8 @@ func TestDocsServePageCarriesTheCoreSettings(t *testing.T) {
 		"<h2 id=\"download-the-source\">Download the source</h2>",
 		"<h2 id=\"build-the-server\">Build the server</h2>",
 		"id=\"" + githubSlugForTest("The serve subcommand") + "\"",
+		"go install github.com/yookoala/sandbin/cmd/sandbin-server@v0.4.3",
 		"go install github.com/yookoala/sandbin/cmd/sandbin@v0.4.3",
-		"go install github.com/yookoala/sandbin/cmd/sandbin-client@v0.4.3",
 		"<code>v0.4.3</code> is the newest",
 		"<code>git checkout v0.4.3</code>",
 		"<code>make release TAG=v0.4.3</code>",
@@ -704,7 +704,7 @@ func TestDocsClientInitPageCarriesTheMergedSetup(t *testing.T) {
 		"<h3 id=\"the-sandbinyaml-file\">The <code>.sandbin.yaml</code> file</h3>",
 		"<h3 id=\"settings-precedence\">Settings precedence</h3>",
 		// the two-ways structure, and the pages the setup hands the reader on to.
-		"go install github.com/yookoala/sandbin/cmd/sandbin-client@v0.4.3",
+		"go install github.com/yookoala/sandbin/cmd/sandbin@v0.4.3",
 		"href=\"sandbin-client-upload.html\"",
 		"href=\"sandbin-client-skill.html\"",
 		// the key check init runs is the JSON API's key route.
@@ -726,34 +726,31 @@ func TestDocsClientUploadPageGroupsByVerb(t *testing.T) {
 	h := newTestServer(t, "test-key")
 	body := get(t, h, "/docs/sandbin-client-upload.html").Body.String()
 	for _, want := range []string{
-		"<h2 id=\"upload\">upload</h2>",
-		"<h2 id=\"delete\">delete</h2>",
-		"<h2 id=\"describe\">describe</h2>",
-		"<h2 id=\"list\">list</h2>",
+		"<h2 id=\"ping\">ping</h2>",
+		"<h2 id=\"bins\">bins</h2>",
+		"<h2 id=\"bin\">bin</h2>",
 		"<h2 id=\"rules-that-hold-for-every-run\">Rules that hold for every run</h2>",
-		// The JSON-era inspection describe prints, and the list verb's lines.
-		"bin: abc1234",
-		"password: no",
-		"files: none",
-		"sandbin-client list",
-		"no bins",
-		"<h3 id=\"finding-or-creating-the-bin\">Finding or creating the bin</h3>",
+		"sandbin ping",
+		"sandbin bins create",
+		"sandbin bins list",
+		"sandbin bin upload",
+		"sandbin bin info",
+		"sandbin bin delete",
+		"<h3 id=\"create-a-bin\">Create a bin</h3>",
 		"<h3 id=\"upload-files\">Upload files</h3>",
 		"<h3 id=\"pipe-stdin\">Pipe stdin</h3>",
 		"<h3 id=\"upload-a-whole-folder-as-one-archive\">Upload a whole folder as one archive</h3>",
-		"<h3 id=\"upload-a-hand-built-archive\">Upload a hand-built archive</h3>",
-		"<h3 id=\"give-the-bin-a-title-and-description\">Give the bin a title and description</h3>",
+		"<h3 id=\"inspect-a-file\">Inspect a file</h3>",
+		"<h3 id=\"delete-files-and-folders\">Delete files and folders</h3>",
 		"<h3 id=\"do-not-retry-a-failing-run-from-a-script\">Do not retry a failing run from a script</h3>",
 		"<h3 id=\"a-prototype-needs-indexhtml-at-the-bin-root\">A prototype needs index.html at the bin root</h3>",
-		// the setup facts live on the merged page; the run behavior stays here.
 		"href=\"sandbin-client-init.html\"",
-		"href=\"#finding-or-creating-the-bin\"",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the upload page misses %q in:\n%s", want, body[:min(len(body), 400)])
 		}
 	}
-	if got, want := strings.Join(docHeadingIDs(body, "2"), " "), "upload delete describe list rules-that-hold-for-every-run"; got != want {
+	if got, want := strings.Join(docHeadingIDs(body, "2"), " "), "ping bins bin rules-that-hold-for-every-run"; got != want {
 		t.Errorf("the upload page's h2 sections read %q, want %q in:\n%s", got, want, body)
 	}
 }

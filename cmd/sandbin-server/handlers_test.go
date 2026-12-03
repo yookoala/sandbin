@@ -639,10 +639,10 @@ func TestInstallScriptCarriesTheServerPin(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET install.sh = %d, want %d", rec.Code, http.StatusOK)
 	}
-	wantLine := fmt.Sprintf(`if GOBIN="$DEST/sandbin-preview" go install github.com/yookoala/sandbin/cmd/sandbin-client@%s; then`, installPin())
+	wantLine := fmt.Sprintf(`if GOBIN="$DEST/sandbin-preview" go install github.com/yookoala/sandbin/cmd/sandbin@%s; then`, installPin())
 	hits := 0
 	for _, line := range strings.Split(rec.Body.String(), "\n") {
-		if strings.Contains(line, "sandbin-client@") {
+		if strings.Contains(line, "cmd/sandbin@") {
 			hits++
 			if got := strings.TrimSpace(line); got != wantLine {
 				t.Errorf("install.sh go install line = %q, want exactly %q", got, wantLine)
@@ -650,7 +650,7 @@ func TestInstallScriptCarriesTheServerPin(t *testing.T) {
 		}
 	}
 	if hits != 1 {
-		t.Errorf("install.sh carries %d sandbin-client@ lines, want exactly 1:\n%s", hits, rec.Body.String())
+		t.Errorf("install.sh carries %d cmd/sandbin@ lines, want exactly 1:\n%s", hits, rec.Body.String())
 	}
 }
 
@@ -772,11 +772,11 @@ func TestInstallScriptEndToEnd(t *testing.T) {
 		t.Fatalf("installer never called go (output:\n%s)", out)
 	}
 	wantCall := "GOBIN=" + filepath.Join(home, "agent-skills", "sandbin-preview") +
-		" install github.com/yookoala/sandbin/cmd/sandbin-client@" + installPin()
+		" install github.com/yookoala/sandbin/cmd/sandbin@" + installPin()
 	if !strings.Contains(string(calls), wantCall) {
 		t.Errorf("go call = %q, want it to contain %q", calls, wantCall)
 	}
-	if !strings.Contains(out, "sandbin-client (go install)") {
+	if !strings.Contains(out, "sandbin (go install)") {
 		t.Errorf("working go install not reported (output:\n%s)", out)
 	}
 
@@ -2791,7 +2791,7 @@ func TestSkillRenderUnaffectedByClientVersion(t *testing.T) {
 	if !bytes.Equal(rec.Body.Bytes(), filled.Bytes()) {
 		t.Errorf("served SKILL.md differs from the render carrying the new field: %d bytes vs %d", len(rec.Body.Bytes()), filled.Len())
 	}
-	if !bytes.Contains(filled.Bytes(), []byte("sandbin-client@latest")) {
+	if !bytes.Contains(filled.Bytes(), []byte("cmd/sandbin@latest")) {
 		t.Errorf("SKILL.md's first-use build line no longer stays @latest:\n%s", filled.String())
 	}
 }

@@ -17,7 +17,7 @@ counts as another failure, so hammering only lengthens
 the wait. Key-less bin `GET`s are never charged and never blocked: a blocked address can still
 read public bins. Wrong bin passwords (`401`) are not failures here.
 
-`POST /api/key` is the pure key check `sandbin-client init` runs before saving a key: it
+`POST /api/key` is the pure key check `sandbin init` runs before saving a key: it
 answers `200` with `{"status":"ok"}` for a working key or the `403 invalid API key` envelope,
 charges every failure exactly like
 a failed bin create does, creates nothing, and answers every method but `POST` with the `405
@@ -49,7 +49,7 @@ socket and the real client only in `X-Forwarded-For`. `--trusted-proxy` (default
 believed the way loopback's is:
 
 ```sh
-./sandbin serve --api-key your-key --trusted-proxy 203.0.113.7,173.245.48.0/20
+./sandbin-server serve --api-key your-key --trusted-proxy 203.0.113.7,173.245.48.0/20
 ```
 
 `--trusted-proxy-file` (default `$SANDBIN_TRUSTED_PROXIES_FILE`) reads the same entries one per
@@ -63,7 +63,7 @@ cat > ~/.config/sandbin/proxies.txt <<'EOF'
 103.21.244.0/22
 103.22.200.0/22
 EOF
-./sandbin serve --api-key your-key --trusted-proxy-file ~/.config/sandbin/proxies.txt
+./sandbin-server serve --api-key your-key --trusted-proxy-file ~/.config/sandbin/proxies.txt
 ```
 
 A bad entry or an unreadable file makes the server refuse to start, naming the offending value,
@@ -103,19 +103,19 @@ connecting to the socket grants block management and nothing else — narrower t
 to be, because `ip unblock` once needed write access to the whole db file, which also allowed
 editing bins and files with plain SQL. Each verb takes `--db` (the flag, then `$SANDBIN_DB`,
 then `sandbin.db`) and `--socket` (the flag, then `$SANDBIN_SOCKET`, then the `--db` path plus
-`.sock`), and asks the serve whose socket sits next to that file; `./sandbin ip help` prints
+`.sock`), and asks the serve whose socket sits next to that file; `./sandbin-server ip help` prints
 this family's usage:
 
 ```sh
-./sandbin ip list                    # every row of the block table
-./sandbin ip list --json             # the same rows as a json array
-./sandbin ip show 203.0.113.7        # one address's row in the block table
-./sandbin ip unblock 203.0.113.7     # delete one address's block
-./sandbin ip clear                   # delete every block
+./sandbin-server ip list                    # every row of the block table
+./sandbin-server ip list --json             # the same rows as a json array
+./sandbin-server ip show 203.0.113.7        # one address's row in the block table
+./sandbin-server ip unblock 203.0.113.7     # delete one address's block
+./sandbin-server ip clear                   # delete every block
 ```
 
 Flags go before the address, for `show` and `unblock` alike:
-`./sandbin ip unblock --db /data/sandbin.db 203.0.113.7`.
+`./sandbin-server ip unblock --db /data/sandbin.db 203.0.113.7`.
 
 `list` prints `IP`, `FAILURES`, `BLOCKED UNTIL`, `REMAINING` and `LAST FAILURE`. `REMAINING`
 is worked out while the command runs and reads `expired` once `blocked_until` is past; expired

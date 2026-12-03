@@ -44,12 +44,12 @@ type docSet struct {
 // docSets is the hub's fixed layout, and the authority on which embedded files get hosted.
 var docSets = []docSet{
 	{
-		title:   "sandbin: the server",
+		title:   "sandbin-server: the server",
 		summary: "sandbin.html",
 		pages:   []string{"sandbin-serve.html", "sandbin-podman.html", "sandbin-api.html", "sandbin-ip-blocking.html"},
 	},
 	{
-		title:   "sandbin-client: the client",
+		title:   "sandbin: the client",
 		summary: "sandbin-client.html",
 		pages:   []string{"sandbin-client-init.html", "sandbin-client-upload.html", "sandbin-client-skill.html"},
 	},
