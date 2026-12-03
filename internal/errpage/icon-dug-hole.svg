@@ -1,0 +1,83 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 330" width="100%" height="100%" role="img" aria-label="Scooped-out sand hole with a planted shovel and a dashed missing browser window">
+  <defs>
+    <!-- Strictly 2 colors: Royal Purple (#4E1680 / #E2C2FF) & Sand Amber (#EA9B25) -->
+    <style>
+      .icon-purple { fill: var(--sandbin-purple, #4E1680); }
+      .icon-amber { fill: var(--sandbin-amber, #EA9B25); }
+      .icon-purple-stroke { fill: none; stroke: var(--sandbin-purple, #4E1680); }
+    </style>
+
+    <!-- Shovel D-handle knockout + clean sand base cutoff -->
+    <mask id="icon-dug-hole-shovel-mask">
+      <rect width="420" height="330" fill="white" />
+      <g transform="translate(292, 186) rotate(24)">
+        <path d="M -11 -56 H 11 C 11 -46, 6 -40, 0 -40 C -6 -40, -11 -46, -11 -56 Z" fill="black" />
+      </g>
+      <path d="M 222 252
+               C 242 222, 266 206, 298 206
+               C 334 206, 358 232, 374 282
+               L 374 320 L 210 320 Z" fill="black" />
+    </mask>
+
+    <!-- Ghost browser mask: leave a crisp negative-space buffer around the shovel handle -->
+    <mask id="icon-dug-hole-ghost-mask">
+      <rect width="420" height="330" fill="white" />
+      <g transform="translate(292, 186) rotate(24)">
+        <rect x="-32" y="-76" width="64" height="110" rx="20" fill="black" />
+      </g>
+    </mask>
+  </defs>
+
+  <!-- 1. DASHED GHOST BROWSER WINDOW + AMBER '?' -->
+  <g id="icon-dug-hole-ghost" mask="url(#icon-dug-hole-ghost-mask)">
+    <g transform="translate(174, 108) rotate(-5)">
+      <rect class="icon-purple-stroke" x="-82" y="-62" width="164" height="124" rx="18"
+            stroke-width="9.5" stroke-dasharray="18 13" stroke-linecap="round" stroke-linejoin="round" />
+      <circle class="icon-purple" cx="-54" cy="-38" r="5.5" />
+      <circle class="icon-purple" cx="-36" cy="-38" r="5.5" />
+      <circle class="icon-purple" cx="-18" cy="-38" r="5.5" />
+      <path class="icon-amber" d="M -15 -8
+                                  C -15 -20, -6 -27, 4 -27
+                                  C 15 -27, 23 -19, 23 -9
+                                  C 23 0, 17 5, 11 9
+                                  C 7 11, 6 14, 6 18
+                                  A 5.5 5.5 0 0 1 -5 18
+                                  C -5 10, -1 5, 6 1
+                                  C 10 -2, 12 -5, 12 -9
+                                  C 12 -14, 8 -17, 4 -17
+                                  C -2 -17, -5 -14, -6 -9
+                                  A 4.8 4.8 0 0 1 -15 -8 Z" />
+      <circle class="icon-amber" cx="0.5" cy="33" r="6.5" />
+    </g>
+  </g>
+
+  <!-- 2. PLANTED SANDBIN SHOVEL -->
+  <g id="icon-dug-hole-shovel" mask="url(#icon-dug-hole-shovel-mask)">
+    <g class="icon-purple" transform="translate(292, 186) rotate(24)">
+      <path d="M -22 -62
+               C -22 -46, -15 -36, -7 -32
+               L -7 8 L 7 8 L 7 -32
+               C 15 -36, 22 -46, 22 -62
+               C 22 -65, 20 -66, 17 -66
+               L -17 -66
+               C -20 -66, -22 -65, -22 -62 Z" />
+      <rect x="-24" y="0" width="48" height="54" rx="12" />
+    </g>
+  </g>
+
+  <!-- 3. SCOOPED-OUT GOLDEN SAND MOUNDS & EMPTY DIG HOLE -->
+  <path class="icon-amber" d="M 52 284
+                              C 68 232, 92 212, 128 212
+                              C 158 212, 172 232, 184 256
+                              C 192 270, 224 270, 234 254
+                              C 248 228, 266 212, 298 212
+                              C 332 212, 354 236, 370 284
+                              C 372 288, 369 292, 364 292
+                              H 58
+                              C 53 292, 50 288, 52 284 Z" />
+
+  <circle class="icon-amber" cx="238" cy="196" r="5" />
+  <circle class="icon-amber" cx="224" cy="183" r="3.2" />
+  <circle class="icon-amber" cx="152" cy="195" r="4" />
+  <circle class="icon-amber" cx="384" cy="288" r="4.5" />
+</svg>

@@ -1,0 +1,135 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 310" width="100%" height="100%" role="img" aria-label="Tipped-over Sandbin bucket with spilled sand and a puzzled browser card">
+  <defs>
+    <!-- Strictly 2 colors: Royal Purple (#4E1680 / #E2C2FF) & Sand Amber (#EA9B25) -->
+    <style>
+      .icon-purple { fill: var(--sandbin-purple, #4E1680); }
+      .icon-amber { fill: var(--sandbin-amber, #EA9B25); }
+    </style>
+
+    <!-- Bucket trapezoid clip for the amber stripe (in bucket-local coords) -->
+    <clipPath id="icon-tipped-bucket-body-clip">
+      <path d="M -78 -62 H 78 L 62 66 A 16 16 0 0 1 46 82 H -46 A 16 16 0 0 1 -62 66 Z" />
+    </clipPath>
+
+    <!-- Handle negative-space channel cutout on the bucket body & rim -->
+    <mask id="icon-tipped-bucket-handle-mask">
+      <rect x="-150" y="-150" width="300" height="300" fill="white" />
+      <path d="M 42 -40
+               C 38 -45, 37 -48, 37 -52
+               A 17 17 0 1 1 70 -44
+               C 32 32, -36 74, -84 48
+               L -78 32
+               C -38 54, 20 18, 50 -44
+               L 42 -40 Z" fill="black" />
+    </mask>
+
+    <!-- Browser card knockouts: 3 dots, viewport, shovel gap, and sand-overlap gap -->
+    <mask id="icon-tipped-bucket-browser-mask">
+      <rect x="0" y="0" width="420" height="310" fill="white" />
+      <g transform="translate(270, 174) rotate(13)">
+        <circle cx="-41" cy="-35" r="4.2" fill="black" />
+        <circle cx="-27" cy="-35" r="4.2" fill="black" />
+        <circle cx="-13" cy="-35" r="4.2" fill="black" />
+        <rect x="-48" y="-23" width="96" height="62" rx="4" fill="black" />
+      </g>
+      <!-- Negative-space buffer around the tilted shovel blade -->
+      <g transform="translate(350, 178) rotate(32)">
+        <rect x="-28" y="-8" width="56" height="62" rx="16" fill="black" />
+      </g>
+      <!-- Negative-space buffer above the spilled sand -->
+      <path d="M 190 172
+               C 214 184, 232 199, 268 202
+               C 305 204, 338 218, 386 258
+               L 386 300 L 188 300 Z" fill="black" />
+    </mask>
+
+    <!-- Shovel knockouts: D-handle opening + sand cutoff -->
+    <mask id="icon-tipped-bucket-shovel-mask">
+      <rect x="0" y="0" width="420" height="310" fill="white" />
+      <g transform="translate(350, 178) rotate(32)">
+        <path d="M -9 -46 H 9 C 9 -38, 5 -34, 0 -34 C -5 -34, -9 -38, -9 -46 Z" fill="black" />
+      </g>
+      <path d="M 192 178
+               C 214 190, 232 204, 268 206
+               C 305 208, 338 220, 386 260
+               L 386 300 L 188 300 Z" fill="black" />
+    </mask>
+
+    <!-- Sand mask: leaves a crisp negative-space buffer next to the bucket rim -->
+    <mask id="icon-tipped-bucket-sand-mask">
+      <rect x="0" y="0" width="420" height="310" fill="white" />
+      <g transform="translate(128, 192) rotate(81)">
+        <rect x="-98" y="-94" width="196" height="36" rx="14" fill="black" />
+      </g>
+    </mask>
+  </defs>
+
+  <!-- 1. TILTED MINI BROWSER CARD WITH '?' -->
+  <g id="icon-tipped-bucket-browser">
+    <g mask="url(#icon-tipped-bucket-browser-mask)">
+      <g transform="translate(270, 174) rotate(13)">
+        <rect class="icon-purple" x="-58" y="-47" width="116" height="94" rx="13" />
+      </g>
+    </g>
+    <g transform="translate(270, 174) rotate(13)">
+      <path class="icon-amber" d="M -12 -10
+                                  C -12 -18, -5 -22, 2 -22
+                                  C 10 -22, 16 -17, 16 -10
+                                  C 16 -4, 12 0, 7 3
+                                  C 4 5, 3 7, 3 10
+                                  A 4 4 0 0 1 -5 10
+                                  C -5 4, -2 0, 3 -3
+                                  C 6 -5, 8 -7, 8 -10
+                                  C 8 -13, 5 -15, 2 -15
+                                  C -2 -15, -4 -13, -5 -10
+                                  A 4 4 0 0 1 -12 -10 Z" />
+      <circle class="icon-amber" cx="-1" cy="21" r="4.8" />
+    </g>
+  </g>
+
+  <!-- 2. RESTING D-HANDLE SHOVEL -->
+  <g id="icon-tipped-bucket-shovel" mask="url(#icon-tipped-bucket-shovel-mask)">
+    <g class="icon-purple" transform="translate(350, 178) rotate(32)">
+      <path d="M -18 -51
+               C -18 -38, -12 -30, -6 -27
+               L -6 6 L 6 6 L 6 -27
+               C 12 -30, 18 -38, 18 -51
+               C 18 -53, 16 -54, 14 -54
+               L -14 -54
+               C -16 -54, -18 -53, -18 -51 Z" />
+      <rect x="-20" y="0" width="40" height="44" rx="10" />
+    </g>
+  </g>
+
+  <!-- 3. SPILLED GOLDEN SAND PUDDLE + STRAY PEBBLES -->
+  <g id="icon-tipped-bucket-sand" mask="url(#icon-tipped-bucket-sand-mask)">
+    <path class="icon-amber" d="M 196 186
+                                C 220 198, 234 214, 268 216
+                                C 306 218, 338 232, 374 264
+                                C 377 267, 375 270, 370 270
+                                L 204 270
+                                C 198 270, 194 266, 194 260 Z" />
+  </g>
+  <circle class="icon-amber" cx="388" cy="264" r="5.5" />
+  <circle class="icon-amber" cx="401" cy="268" r="3.5" />
+  <circle class="icon-amber" cx="378" cy="252" r="3" />
+
+  <!-- 4. TIPPED-OVER SANDBIN BUCKET -->
+  <g id="icon-tipped-bucket-body" transform="translate(128, 192) rotate(81)">
+    <g mask="url(#icon-tipped-bucket-handle-mask)">
+      <path class="icon-purple" d="M -78 -62 H 78 L 62 66 A 16 16 0 0 1 46 82 H -46 A 16 16 0 0 1 -62 66 Z" />
+      <rect class="icon-amber" x="-85" y="-32" width="170" height="30" clip-path="url(#icon-tipped-bucket-body-clip)" />
+      <path class="icon-purple" d="M -86 -84 H 82 A 10 10 0 0 1 92 -74 V -68 A 9 9 0 0 1 83 -59 H -86 Z" />
+    </g>
+    <path class="icon-purple" d="M -76 -84
+                                 L -85 -84
+                                 C -92 -84, -94 -80, -96 -74
+                                 C -114 -32, -114 18, -72 41
+                                 C -32 63, 33 21, 61 -48
+                                 A 8 8 0 1 0 47 -55
+                                 C 45 -50, 44 -44, 42 -40
+                                 C 12 12, -32 45, -66 27
+                                 C -98 9, -98 -31, -86 -59
+                                 L -76 -59 Z" />
+  </g>
+</svg>

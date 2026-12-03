@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>404 Not Found</title>
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<style>
+{{.BrandCSS}}
+main.err-hero{display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:2rem 0}
+.err-icon{width:min(260px,70vw);margin:0 auto 1.25rem}
+.err-icon svg{display:block;width:100%;height:auto}
+.err-hero h1{font-size:2.1rem;margin:0 0 0.35rem}
+.err-hero .tagline{font-size:1.1rem;font-weight:600;color:var(--sb-fg);margin:0 0 0.75rem}
+.err-note{max-width:30rem;margin:0 0 1.6rem;color:var(--sb-soft)}
+.err-actions{display:flex;flex-wrap:wrap;gap:0.75rem;justify-content:center}
+.err-btn{display:inline-flex;align-items:center;justify-content:center;padding:0.55em 1.15em;border-radius:8px;border:1px solid var(--sandbin-purple);background:var(--sb-surface);color:var(--sandbin-purple);font-weight:600;text-decoration:none}
+.err-btn:hover,.err-btn:focus-visible{border-color:var(--sandbin-amber);color:var(--sandbin-amber)}
+.err-btn-primary{background:var(--sandbin-purple);color:var(--sb-surface)}
+.err-btn-primary:hover,.err-btn-primary:focus-visible{background:var(--sandbin-amber);border-color:var(--sandbin-amber);color:#1B1A17}
+</style>
+<script>
+{{.ThemeJS}}</script>
+</head>
+<body>
+<main class="err-hero">
+<div class="err-icon">{{.Icon}}</div>
+<h1>404 Not Found</h1>
+<p class="tagline">bin not found</p>
+<p class="err-note">No bin exists at this address. Check the bin link or ask whoever shared it for a fresh one.</p>
+<div class="err-actions">
+<a class="err-btn err-btn-primary" href="/">Back to the home page</a>
+<a class="err-btn" href="/docs">Browse documentation</a>
+</div>
+</main>
+</body>
+</html>

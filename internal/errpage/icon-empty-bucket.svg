@@ -1,0 +1,141 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 340" width="100%" height="100%" role="img" aria-label="Empty upright Sandbin bucket with a bewildered browser window peeking in">
+  <defs>
+    <!-- Strictly 2 colors: Royal Purple (#4E1680 / #E2C2FF) & Sand Amber (#EA9B25) -->
+    <style>
+      .icon-purple { fill: var(--sandbin-purple, #4E1680); }
+      .icon-amber { fill: var(--sandbin-amber, #EA9B25); }
+    </style>
+
+    <!-- Bucket body trapezoid clip -->
+    <clipPath id="icon-empty-bucket-body-clip">
+      <path d="M 128 192 H 284 L 268 302 A 16 16 0 0 1 252 318 H 160 A 16 16 0 0 1 144 302 Z" />
+    </clipPath>
+
+    <!-- Bucket handle channel knockout + empty rim mouth -->
+    <mask id="icon-empty-bucket-handle-mask">
+      <rect width="420" height="340" fill="white" />
+      <path d="M 248 208
+               C 244 203, 243 199, 243 195
+               A 16 16 0 1 1 273 203
+               C 237 273, 171 314, 128 291
+               L 133 277
+               C 170 296, 226 260, 254 203
+               L 248 208 Z" fill="black" />
+      <ellipse cx="206" cy="176" rx="68" ry="11" fill="black" />
+    </mask>
+
+    <!-- Shovel D-handle knockout + clean curved clip behind the front bucket rim -->
+    <mask id="icon-empty-bucket-shovel-mask">
+      <rect width="420" height="340" fill="white" />
+      <g transform="translate(290, 146) rotate(32)">
+        <path d="M -9 -46 H 9 C 9 -38, 5 -34, 0 -34 C -5 -34, -9 -38, -9 -46 Z" fill="black" />
+      </g>
+      <path d="M 116 170 A 88 22 0 0 0 296 170 L 296 260 L 116 260 Z" fill="black" />
+    </mask>
+
+    <!-- Rim mask leaves a crisp gap behind the shovel blade on the back edge -->
+    <mask id="icon-empty-bucket-rim-mask">
+      <rect width="420" height="340" fill="white" />
+      <g transform="translate(290, 146) rotate(32)">
+        <rect x="-27" y="-10" width="54" height="62" rx="15" fill="black" />
+      </g>
+    </mask>
+
+    <!-- Browser frame knockouts: 3 dots + viewport -->
+    <mask id="icon-empty-bucket-browser-mask">
+      <rect width="420" height="340" fill="white" />
+      <g transform="translate(184, 88) rotate(-6)">
+        <circle cx="-50" cy="-42" r="4.8" fill="black" />
+        <circle cx="-34" cy="-42" r="4.8" fill="black" />
+        <circle cx="-18" cy="-42" r="4.8" fill="black" />
+        <rect x="-58" y="-28" width="116" height="72" rx="5" fill="black" />
+      </g>
+    </mask>
+
+    <!-- Cute eye sparkle knockouts -->
+    <mask id="icon-empty-bucket-eyes-mask">
+      <rect width="420" height="340" fill="white" />
+      <g transform="translate(184, 88) rotate(-6)">
+        <circle cx="-23" cy="6" r="3.4" fill="black" />
+        <circle cx="21" cy="6" r="3.4" fill="black" />
+      </g>
+    </mask>
+  </defs>
+
+  <!-- 1. BEWILDERED BROWSER WINDOW LOOKING DOWN INTO THE EMPTY BUCKET -->
+  <g id="icon-empty-bucket-browser">
+    <g mask="url(#icon-empty-bucket-browser-mask)">
+      <g transform="translate(184, 88) rotate(-6)">
+        <rect class="icon-purple" x="-70" y="-56" width="140" height="112" rx="15" />
+      </g>
+    </g>
+    <g mask="url(#icon-empty-bucket-eyes-mask)">
+      <g class="icon-amber" transform="translate(184, 88) rotate(-6)">
+        <circle cx="-22" cy="2" r="10.5" />
+        <circle cx="22" cy="2" r="10.5" />
+        <ellipse cx="0" cy="25" rx="7" ry="8.5" />
+      </g>
+    </g>
+  </g>
+
+  <!-- 2. FLOATING CHUNKY AMBER '?' -->
+  <g id="icon-empty-bucket-question" transform="translate(290, 56) rotate(13)">
+    <path class="icon-amber" d="M -14 -12
+                                C -14 -22, -6 -28, 3 -28
+                                C 13 -28, 20 -21, 20 -12
+                                C 20 -4, 15 1, 9 4
+                                C 6 6, 5 8, 5 12
+                                A 5 5 0 0 1 -5 12
+                                C -5 5, -1 0, 5 -4
+                                C 8 -6, 10 -8, 10 -12
+                                C 10 -16, 7 -19, 3 -19
+                                C -2 -19, -5 -16, -6 -12
+                                A 4.5 4.5 0 0 1 -14 -12 Z" />
+    <circle class="icon-amber" cx="0" cy="25" r="5.8" />
+  </g>
+
+  <!-- 3. BACK RIM EDGE -->
+  <g mask="url(#icon-empty-bucket-rim-mask)">
+    <path class="icon-purple" d="M 122 176 A 84 19 0 0 1 290 176 L 274 176 A 68 11 0 0 0 138 176 Z" />
+  </g>
+
+  <!-- 4. LEANING SHOVEL -->
+  <g id="icon-empty-bucket-shovel" mask="url(#icon-empty-bucket-shovel-mask)">
+    <g class="icon-purple" transform="translate(290, 146) rotate(32)">
+      <path d="M -18 -51
+               C -18 -38, -12 -30, -6 -27
+               L -6 6 L 6 6 L 6 -27
+               C 12 -30, 18 -38, 18 -51
+               C 18 -53, 16 -54, 14 -54
+               L -14 -54
+               C -16 -54, -18 -53, -18 -51 Z" />
+      <rect x="-20" y="0" width="40" height="44" rx="10" />
+    </g>
+  </g>
+
+  <!-- 5. EMPTY UPRIGHT BUCKET BODY, STRIPE, FRONT RIM & HANDLE -->
+  <g id="icon-empty-bucket-body" mask="url(#icon-empty-bucket-handle-mask)">
+    <path class="icon-purple" d="M 128 192 H 284 L 268 302 A 16 16 0 0 1 252 318 H 160 A 16 16 0 0 1 144 302 Z" />
+    <rect class="icon-amber" x="120" y="220" width="172" height="29" clip-path="url(#icon-empty-bucket-body-clip)" />
+    <path class="icon-purple" d="M 122 176
+                                 A 84 19 0 0 0 290 176
+                                 V 186
+                                 A 84 19 0 0 1 122 186 Z" />
+  </g>
+
+  <path class="icon-purple" d="M 134 176
+                               L 124 176
+                               C 118 176, 116 180, 114 185
+                               C 98 223, 98 269, 136 290
+                               C 173 310, 232 271, 265 202
+                               A 7.5 7.5 0 1 0 253 195
+                               C 251 200, 250 205, 248 209
+                               C 221 257, 173 288, 141 271
+                               C 112 254, 112 223, 123 196
+                               L 134 196 Z" />
+
+  <!-- Tiny stray amber sand grains on the floor beside the empty bucket -->
+  <circle class="icon-amber" cx="292" cy="313" r="5" />
+  <circle class="icon-amber" cx="305" cy="316" r="3.2" />
+  <circle class="icon-amber" cx="116" cy="315" r="3.8" />
+</svg>

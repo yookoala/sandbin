@@ -1,0 +1,106 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 330" width="100%" height="100%" role="img" aria-label="Upside-down Sandbin bucket worn like a hat over a shy browser mascot">
+  <defs>
+    <!-- Strictly 2 colors: Royal Purple (#4E1680 / #E2C2FF) & Sand Amber (#EA9B25) -->
+    <style>
+      .icon-purple { fill: var(--sandbin-purple, #4E1680); }
+      .icon-amber { fill: var(--sandbin-amber, #EA9B25); }
+      .icon-amber-stroke { fill: none; stroke: var(--sandbin-amber, #EA9B25); }
+    </style>
+
+    <!-- Inverted bucket body clip -->
+    <clipPath id="icon-hiding-mascot-body-clip">
+      <path d="M -52 -74 H 52 A 15 15 0 0 1 67 -59 L 81 56 H -81 L -67 -59 A 15 15 0 0 1 -52 -74 Z" />
+    </clipPath>
+
+    <!-- Handle negative-space channel on inverted bucket -->
+    <mask id="icon-hiding-mascot-handle-mask">
+      <rect x="-160" y="-160" width="320" height="320" fill="white" />
+      <path d="M 42 36
+               C 38 41, 37 45, 37 49
+               A 16 16 0 1 0 68 41
+               C 31 -30, -35 -70, -82 -46
+               L -76 -30
+               C -38 -52, 20 -16, 48 41
+               L 42 36 Z" fill="black" />
+    </mask>
+
+    <!-- Browser mascot knockouts: 3 dots, viewport, and buffer around the tilted bucket hat -->
+    <mask id="icon-hiding-mascot-browser-mask">
+      <rect width="420" height="330" fill="white" />
+      <circle cx="152" cy="182" r="4.5" fill="black" />
+      <circle cx="168" cy="182" r="4.5" fill="black" />
+      <circle cx="184" cy="182" r="4.5" fill="black" />
+      <rect x="142" y="196" width="144" height="78" rx="6" fill="black" />
+      <g transform="translate(194, 126) rotate(-17)">
+        <rect x="-104" y="-92" width="212" height="184" rx="18" fill="black" />
+      </g>
+    </mask>
+
+    <!-- Eye sparkle cutouts -->
+    <mask id="icon-hiding-mascot-eyes-mask">
+      <rect width="420" height="330" fill="white" />
+      <circle cx="182" cy="227" r="3.6" fill="black" />
+      <circle cx="240" cy="227" r="3.6" fill="black" />
+    </mask>
+
+    <!-- Shovel D-handle knockout -->
+    <mask id="icon-hiding-mascot-shovel-mask">
+      <rect width="420" height="330" fill="white" />
+      <g transform="translate(348, 250) rotate(56)">
+        <path d="M -8 -42 H 8 C 8 -35, 4 -31, 0 -31 C -4 -31, -8 -35, -8 -42 Z" fill="black" />
+      </g>
+    </mask>
+  </defs>
+
+  <!-- 1. SHY BROWSER MASCOT PEEKING OUT FROM UNDER THE BUCKET -->
+  <g id="icon-hiding-mascot-browser">
+    <rect class="icon-purple" x="128" y="168" width="172" height="120" rx="16" mask="url(#icon-hiding-mascot-browser-mask)" />
+    <g mask="url(#icon-hiding-mascot-eyes-mask)">
+      <circle class="icon-amber" cx="186" cy="231" r="11.5" />
+      <circle class="icon-amber" cx="244" cy="231" r="11.5" />
+    </g>
+    <ellipse class="icon-amber" cx="164" cy="247" rx="7" ry="4.2" opacity="0.65" />
+    <ellipse class="icon-amber" cx="266" cy="247" rx="7" ry="4.2" opacity="0.65" />
+    <path class="icon-amber-stroke" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"
+          d="M 203 248 Q 209 255, 215 248 Q 221 255, 227 248" />
+  </g>
+
+  <!-- 2. UPSIDE-DOWN SANDBIN BUCKET WORN LIKE A TILTED HAT -->
+  <g id="icon-hiding-mascot-bucket" transform="translate(194, 126) rotate(-17)">
+    <g mask="url(#icon-hiding-mascot-handle-mask)">
+      <path class="icon-purple" d="M -52 -74 H 52 A 15 15 0 0 1 67 -59 L 81 56 H -81 L -67 -59 A 15 15 0 0 1 -52 -74 Z" />
+      <rect class="icon-amber" x="-86" y="-4" width="172" height="28" clip-path="url(#icon-hiding-mascot-body-clip)" />
+      <path class="icon-purple" d="M -90 54 H 86 A 10 10 0 0 1 96 64 V 69 A 9 9 0 0 1 87 78 H -90 Z" />
+    </g>
+    <path class="icon-purple" d="M -80 78
+                                 L -89 78
+                                 C -95 78, -98 74, -100 68
+                                 C -116 28, -116 -20, -76 -42
+                                 C -36 -64, 28 -22, 59 45
+                                 A 7.5 7.5 0 1 1 46 52
+                                 C 44 47, 43 42, 41 38
+                                 C 12 -12, -32 -44, -66 -26
+                                 C -97 -9, -97 27, -86 54
+                                 L -80 54 Z" />
+  </g>
+
+  <!-- 3. LITTLE RESTING SHOVEL -->
+  <g id="icon-hiding-mascot-shovel" mask="url(#icon-hiding-mascot-shovel-mask)">
+    <g class="icon-purple" transform="translate(348, 250) rotate(56)">
+      <path d="M -16 -46
+               C -16 -34, -11 -27, -5.5 -24
+               L -5.5 6 L 5.5 6 L 5.5 -24
+               C 11 -27, 16 -34, 16 -46
+               C 16 -48, 14 -49, 12 -49
+               L -12 -49
+               C -14 -49, -16 -48, -16 -46 Z" />
+      <rect x="-18" y="0" width="36" height="40" rx="9" />
+    </g>
+  </g>
+
+  <!-- 4. STRAY AMBER SAND SPECKS -->
+  <path class="icon-amber" d="M 74 288 C 82 276, 102 276, 110 288 Z" />
+  <circle class="icon-amber" cx="62" cy="285" r="4" />
+  <circle class="icon-amber" cx="316" cy="284" r="5" />
+  <circle class="icon-amber" cx="378" cy="286" r="4" />
+</svg>
