@@ -3730,3 +3730,204 @@ func TestJSONRefusalWithoutServerIsClientSentence(t *testing.T) {
 		t.Errorf("requests = %d, want none", f.requestsSeen())
 	}
 }
+
+// TestDescribeLargeBinOver4KiB proves GET /api/bins/{hash} answers larger than 4 KiB
+// are read in full and formatted normally under both plain text (with --bin=<hash>)
+// and --json modes, instead of being truncated mid-JSON.
+func TestDescribeLargeBinOver4KiB(t *testing.T) {
+	f := newFake(t, "test-key")
+	hash := f.addBinMeta("", "Large bin", "a bin with eighty files")
+	const fileCount = 80
+	var wantFiles strings.Builder
+	for i := range fileCount {
+		name := fmt.Sprintf("dir/file-%03d.txt", i)
+		f.seedFileAt(hash+"/"+name, "body", fakeFileUpdatedAt)
+		fmt.Fprintf(&wantFiles, "  %s  4 bytes  %s\n", name, fakeFileUpdatedAt)
+	}
+	base := os.Getenv("SANDBIN_URL")
+
+	stdout, stderr, err := runClient(t, nil, "describe", "--bin="+hash)
+	if err != nil {
+		t.Fatalf("describe --bin=%s: %v; stderr %s", hash, err, stderr)
+	}
+	if stderr != "" {
+		t.Errorf("stderr = %q, want nothing", stderr)
+	}
+	want := "bin: " + hash + "\n" +
+		"title: Large bin\n" +
+		"description: a bin with eighty files\n" +
+		"password: no\n" +
+		"created: " + fakeCreatedAt(1) + "\n" +
+		"files:\n" +
+		wantFiles.String()
+	if stdout != want {
+		t.Errorf("describe stdout mismatch:\ngot:\n%s\nwant:\n%s", stdout, want)
+	}
+
+	stdout, stderr, err = runClient(t, nil, "describe", "--json", "--bin="+hash)
+	if err != nil {
+		t.Fatalf("describe --json --bin=%s: %v; stderr %s", hash, err, stderr)
+	}
+	if stderr != "" {
+		t.Errorf("stderr = %q, want nothing", stderr)
+	}
+	rep, _ := decodeJSONReport(t, stdout)
+	if rep.Status != "ok" || rep.Bin != hash || rep.URL != base+"/"+hash+"/" {
+		t.Errorf("status = %q, bin = %q, url = %q, want ok and %s", rep.Status, rep.Bin, rep.URL, hash)
+	}
+	assertActionDescriptions(t, rep, []string{"describe the bin"})
+	if len(rep.Actions[0].Result) <= 4<<10 {
+		t.Fatalf("inspect JSON length = %d, want > 4096 bytes to exercise >4 KiB response handling", len(rep.Actions[0].Result))
+	}
+	var got binJSON
+	if err := json.Unmarshal(rep.Actions[0].Result, &got); err != nil {
+		t.Fatalf("unmarshal describe action result: %v", err)
+	}
+	if got.Bin != hash || len(got.Files) != fileCount {
+		t.Fatalf("got bin %q with %d files, want %q with %d files", got.Bin, len(got.Files), hash, fileCount)
+	}
+	if got.Files[0].Path != "dir/file-000.txt" || got.Files[fileCount-1].Path != "dir/file-079.txt" {
+		t.Errorf("files endpoints = (%q, %q), want (dir/file-000.txt, dir/file-079.txt)", got.Files[0].Path, got.Files[fileCount-1].Path)
+	}
+}
+
+// TestListLargePageOver4KiB proves a single GET /api/bins page exceeding 4 KiB is read
+// in full and printed without mid-JSON truncation.
+func TestListLargePageOver4KiB(t *testing.T) {
+	f := newFake(t, "test-key")
+	const binCount = 30
+	for i := 1; i <= binCount; i++ {
+		f.addBinMeta(
+			"",
+			fmt.Sprintf("Bin title number %02d", i),
+			fmt.Sprintf("Detailed description for bin %02d so that one page exceeds four kilobytes of JSON", i),
+		)
+	}
+
+	stdout, stderr, err := runClient(t, nil, "list")
+	if err != nil {
+		t.Fatalf("list: %v; stderr %s", err, stderr)
+	}
+	if stderr != "" {
+		t.Errorf("stderr = %q, want nothing", stderr)
+	}
+	var want strings.Builder
+	for i := binCount; i >= 1; i-- {
+		fmt.Fprintf(&want, "  bin%04d  %s  Bin title number %02d\n", i, fakeCreatedAt(i), i)
+	}
+	if stdout != want.String() {
+		t.Errorf("list stdout mismatch:\ngot:\n%s\nwant:\n%s", stdout, want.String())
+	}
+	if got := f.listRequests(); got != 1 {
+		t.Errorf("GET /api/bins requests = %d, want 1 single page", got)
+	}
+
+	stdout, stderr, err = runClient(t, nil, "list", "--json")
+	if err != nil {
+		t.Fatalf("list --json: %v; stderr %s", err, stderr)
+	}
+	if stderr != "" {
+		t.Errorf("stderr = %q, want nothing", stderr)
+	}
+	rep, _ := decodeJSONReport(t, stdout)
+	if rep.Status != "ok" {
+		t.Errorf("status = %q, want ok", rep.Status)
+	}
+	assertActionDescriptions(t, rep, []string{"list bins"})
+	if len(rep.Actions[0].Result) <= 4<<10 {
+		t.Fatalf("list page JSON length = %d, want > 4096 bytes to exercise >4 KiB response handling", len(rep.Actions[0].Result))
+	}
+}
+
+// TestDeleteFolderLargeResponseOver4KiB proves DELETE /{bin}/{folder}/ with a >4 KiB
+// deleted-paths JSON answer succeeds and prints every deleted file plus the bin URL.
+func TestDeleteFolderLargeResponseOver4KiB(t *testing.T) {
+	f := newFake(t, "test-key")
+	hash := f.addBin("")
+	base := os.Getenv("SANDBIN_URL")
+	writeWorkDirFile(t, configFileName, "sandbin_url: "+base+"\nbin: "+hash+"\n")
+
+	const fileCount = 200
+	var want strings.Builder
+	deleted := make([]string, 0, fileCount)
+	for i := range fileCount {
+		name := fmt.Sprintf("bulk/nested/item-%03d.txt", i)
+		f.seedFileAt(hash+"/"+name, "x", fakeFileUpdatedAt)
+		deleted = append(deleted, name)
+		fmt.Fprintf(&want, "deleted %s/%s/%s\n", base, hash, name)
+	}
+	fmt.Fprintf(&want, "%s/%s/\n", base, hash)
+
+	rawAnswer, err := json.Marshal(struct {
+		Deleted []string `json:"deleted"`
+	}{deleted})
+	if err != nil {
+		t.Fatalf("marshal expected delete payload: %v", err)
+	}
+	if len(rawAnswer) <= 4<<10 {
+		t.Fatalf("expected delete JSON length = %d, want > 4096 bytes", len(rawAnswer))
+	}
+
+	stdout, stderr, err := runClient(t, nil, "delete", "--folder", "bulk")
+	if err != nil {
+		t.Fatalf("delete --folder bulk: %v; stderr %s", err, stderr)
+	}
+	if stderr != "" {
+		t.Errorf("stderr = %q, want nothing", stderr)
+	}
+	if stdout != want.String() {
+		t.Errorf("delete stdout mismatch:\ngot:\n%s\nwant:\n%s", stdout, want.String())
+	}
+	if got := f.deletesSeen(); got != 1 {
+		t.Errorf("DELETE requests = %d, want 1", got)
+	}
+}
+
+// TestClientDoRefusesOversizedSuccessBody proves a 2xx response exceeding maxRespBytes
+// fails cleanly with an explicit size error (never dumping truncated JSON via "server
+// answered") and leaves cl.actions empty, while a body at the exact cap still succeeds.
+func TestClientDoRefusesOversizedSuccessBody(t *testing.T) {
+	payload := `{"bin":"bin0001","url":"/bin0001/","title":"Boundary","description":"` +
+		strings.Repeat("a", 200) + `","has_password":false,"created_at":"2026-01-01T00:00:00Z","files":[]}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		io.WriteString(w, payload)
+	}))
+	t.Cleanup(srv.Close)
+
+	cl, err := newClient(srv.URL, "test-key", "")
+	if err != nil {
+		t.Fatalf("newClient: %v", err)
+	}
+
+	// Exact limit succeeds and records the action.
+	cl.maxRespBytes = int64(len(payload))
+	info, err := cl.inspectBin("bin0001")
+	if err != nil {
+		t.Fatalf("inspectBin at exact cap (%d bytes): %v", cl.maxRespBytes, err)
+	}
+	if info.Hash != "bin0001" || info.Title != "Boundary" {
+		t.Errorf("got info = %+v, want bin0001 / Boundary", info)
+	}
+	if len(cl.actions) != 1 {
+		t.Errorf("len(cl.actions) = %d, want 1 at exact cap", len(cl.actions))
+	}
+
+	// One byte over the cap is refused explicitly without recording a truncated action.
+	cl.actions = nil
+	cl.maxRespBytes = int64(len(payload)) - 1
+	_, err = cl.inspectBin("bin0001")
+	if err == nil {
+		t.Fatalf("inspectBin over cap (%d > %d) succeeded, want error", len(payload), cl.maxRespBytes)
+	}
+	if !strings.Contains(err.Error(), fmt.Sprintf("response body too large (over %d bytes)", cl.maxRespBytes)) {
+		t.Errorf("error = %q, want response body too large (over %d bytes)", err.Error(), cl.maxRespBytes)
+	}
+	if strings.Contains(err.Error(), "server answered") {
+		t.Errorf("error = %q, must not fall through to truncated 'server answered' dump", err.Error())
+	}
+	if len(cl.actions) != 0 {
+		t.Errorf("len(cl.actions) = %d, want 0 so no truncated payload is recorded", len(cl.actions))
+	}
+}

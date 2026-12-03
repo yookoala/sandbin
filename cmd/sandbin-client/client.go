@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -17,6 +18,17 @@ import (
 // the bin password and the extraction opt-out all live in the body, the URL or Basic
 // Auth now.
 const apiKeyHeader = "X-API-Key"
+
+const (
+	// maxErrorResponseBytes caps non-2xx error bodies: the server's error envelopes are
+	// one short line, so 4 KiB keeps a broken server or proxy page from spending the
+	// client's memory or flooding stderr.
+	maxErrorResponseBytes = 4 << 10
+	// maxResponseBytes caps 2xx API responses: large enough for multi-file inspect,
+	// list, and folder-delete JSON answers while still bounding memory against a runaway
+	// server.
+	maxResponseBytes = 16 << 20
+)
 
 // apiError is a non-2xx answer: the status, the server's own sentence for what went
 // wrong (the message of its JSON error envelope, or the plain body when the answer is not
@@ -102,12 +114,13 @@ type clientReport struct {
 // a bad API key charges this address a 30 minute block that grows with every
 // failure, so a retrying client only digs its own hole deeper.
 type client struct {
-	http      *http.Client
-	base      *url.URL // the server's base URL, with no trailing slash
-	apiKey    string
-	password  string // empty leaves the bin open
-	noExtract bool   // --no-extract: every PUT of the run carries the ?raw=1 opt-out query
-	actions   []clientAction
+	http         *http.Client
+	base         *url.URL // the server's base URL, with no trailing slash
+	apiKey       string
+	password     string // empty leaves the bin open
+	noExtract    bool   // --no-extract: every PUT of the run carries the ?raw=1 opt-out query
+	maxRespBytes int64  // optional 2xx response cap override; <= 0 uses maxResponseBytes
+	actions      []clientAction
 }
 
 // newClient checks the base URL once, so a bad --url fails before any request.
@@ -435,7 +448,7 @@ func (c *client) verifyKey() error {
 		return fmt.Errorf("cannot reach %s: %v", c.base, err)
 	}
 	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxErrorResponseBytes))
 	if err != nil {
 		return fmt.Errorf("cannot reach %s: read response: %v", c.base, err)
 	}
@@ -460,16 +473,30 @@ func (c *client) do(req *http.Request) (int, http.Header, []byte, error) {
 	}
 	defer resp.Body.Close()
 
-	// The server's error bodies are one short line; 4 KiB is generous and keeps a
-	// broken server from spending the client's memory.
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
-	if err != nil {
-		return resp.StatusCode, nil, nil, fmt.Errorf("%s %s: read response: %v", req.Method, req.URL, err)
-	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		body, err := io.ReadAll(io.LimitReader(resp.Body, maxErrorResponseBytes))
+		if err != nil {
+			return resp.StatusCode, nil, nil, fmt.Errorf("%s %s: read response: %v", req.Method, req.URL, err)
+		}
 		// The refused body comes back alongside the *apiError, because the --json report
 		// prints the refusal envelope as the failed step's result.
 		return resp.StatusCode, nil, body, newAPIError(resp, body)
+	}
+
+	limit := c.maxRespBytes
+	if limit <= 0 {
+		limit = maxResponseBytes
+	}
+	readLimit := limit
+	if readLimit < math.MaxInt64 {
+		readLimit++
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, readLimit))
+	if err != nil {
+		return resp.StatusCode, nil, nil, fmt.Errorf("%s %s: read response: %v", req.Method, req.URL, err)
+	}
+	if int64(len(body)) > limit {
+		return resp.StatusCode, nil, nil, fmt.Errorf("%s %s: response body too large (over %d bytes)", req.Method, req.URL, limit)
 	}
 	return resp.StatusCode, resp.Header, body, nil
 }
