@@ -31,12 +31,15 @@ import (
 
 const (
 	apiKeyHeader        = "X-API-Key"
-	maxBodyBytes        = 1 << 20 // 1 MiB per PUT
 	maxPathLen          = 256
 	maxPathSegs         = 16
 	maxTitleBytes       = 200
 	maxDescriptionBytes = 2000
 )
+
+// maxBodyBytes caps every PUT body and every extracted archive entry. Kept as a
+// var so boundary and bomb tests can scale it down without allocating 100 MiB.
+var maxBodyBytes int64 = 100 << 20 // 100 MiB per PUT
 
 type server struct {
 	store  *Store
@@ -505,7 +508,7 @@ func (s *server) putFile(w http.ResponseWriter, r *http.Request, hash, sub strin
 	if err != nil {
 		var over *http.MaxBytesError
 		if errors.As(err, &over) {
-			s.writeAPIError(w, http.StatusRequestEntityTooLarge, "body over 1 MiB")
+			s.writeAPIError(w, http.StatusRequestEntityTooLarge, "body over 100 MiB")
 			return
 		}
 		s.writeAPIError(w, http.StatusBadRequest, "could not read body")

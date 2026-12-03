@@ -233,8 +233,8 @@ func base256(t *testing.T, value int64) []byte {
 	return field
 }
 
-// bombZipBody builds a highly compressible bomb: count entries of 1 MiB of zeros each,
-// a body far under 1 MiB that unpacks past the 32 MiB total cap.
+// bombZipBody builds a highly compressible bomb: count entries of 1<<20 zero bytes each,
+// a small compressed body that unpacks past maxExtractTotal.
 func bombZipBody(t *testing.T, count int) []byte {
 	t.Helper()
 	zeros := strings.Repeat("\x00", 1<<20)
@@ -648,19 +648,20 @@ func TestDuplicateAndEmptyArchivesRefused(t *testing.T) {
 }
 
 // TestArchiveCapRefusals proves each cap aborts while streaming: every body here is
-// far under 1 MiB while the unpacked shape is over it, and nothing is stored.
+// far under maxBodyBytes while the unpacked shape is over the caps, and nothing is stored.
 func TestArchiveCapRefusals(t *testing.T) {
+	withBodyLimits(t, 1<<20, 4<<20)
 	s := newTestServer(t, "test-key")
 	base := createTestBin(t, s, "test-key")
 	hash := strings.Trim(base, "/")
 
-	overOne := makeZip(t, zipEntry{name: "big.txt", body: strings.Repeat("x", maxBodyBytes+1)})
+	overOne := makeZip(t, zipEntry{name: "big.txt", body: strings.Repeat("x", int(maxBodyBytes)+1)})
 	rec := put(t, s, base+"over.zip", "test-key", string(overOne))
 	if rec.Code != http.StatusRequestEntityTooLarge {
-		t.Fatalf("PUT entry over 1 MiB = %d, want %d; body %q", rec.Code, http.StatusRequestEntityTooLarge, rec.Body.String())
+		t.Fatalf("PUT entry over body cap = %d, want %d; body %q", rec.Code, http.StatusRequestEntityTooLarge, rec.Body.String())
 	}
-	if got := rec.Body.String(); got != apiEnvelope(http.StatusRequestEntityTooLarge, "extracted file over 1 MiB") {
-		t.Errorf("body = %q, want the extracted file over 1 MiB envelope", got)
+	if got := rec.Body.String(); got != apiEnvelope(http.StatusRequestEntityTooLarge, "extracted file over 100 MiB") {
+		t.Errorf("body = %q, want the extracted file over 100 MiB envelope", got)
 	}
 
 	var many []zipEntry
@@ -668,8 +669,8 @@ func TestArchiveCapRefusals(t *testing.T) {
 		many = append(many, zipEntry{name: fmt.Sprintf("e/%04d.txt", i), body: "x"})
 	}
 	manyBody := makeZip(t, many...)
-	if len(manyBody) >= maxBodyBytes {
-		t.Fatalf("the 1001-entry zip body is %d bytes, want it well under 1 MiB", len(manyBody))
+	if int64(len(manyBody)) >= maxBodyBytes {
+		t.Fatalf("the 1001-entry zip body is %d bytes, want it well under maxBodyBytes (%d)", len(manyBody), maxBodyBytes)
 	}
 	rec = put(t, s, base+"many.zip", "test-key", string(manyBody))
 	if rec.Code != http.StatusRequestEntityTooLarge {
@@ -679,16 +680,16 @@ func TestArchiveCapRefusals(t *testing.T) {
 		t.Errorf("body = %q, want the archive has over 1000 files envelope", got)
 	}
 
-	bombBody := bombZipBody(t, maxExtractTotal/(1<<20)+2)
-	if len(bombBody) >= maxBodyBytes {
-		t.Fatalf("the bomb body is %d bytes, want it under 1 MiB", len(bombBody))
+	bombBody := bombZipBody(t, int(maxExtractTotal/(1<<20))+2)
+	if int64(len(bombBody)) >= maxBodyBytes {
+		t.Fatalf("the bomb body is %d bytes, want it under maxBodyBytes (%d)", len(bombBody), maxBodyBytes)
 	}
 	rec = put(t, s, base+"bomb.zip", "test-key", string(bombBody))
 	if rec.Code != http.StatusRequestEntityTooLarge {
 		t.Fatalf("PUT bomb = %d, want %d; body %q", rec.Code, http.StatusRequestEntityTooLarge, rec.Body.String())
 	}
-	if got := rec.Body.String(); got != apiEnvelope(http.StatusRequestEntityTooLarge, "archive unpacks over 32 MiB") {
-		t.Errorf("body = %q, want the archive unpacks over 32 MiB envelope", got)
+	if got := rec.Body.String(); got != apiEnvelope(http.StatusRequestEntityTooLarge, "archive unpacks over 512 MiB") {
+		t.Errorf("body = %q, want the archive unpacks over 512 MiB envelope", got)
 	}
 
 	if got := listingPaths(t, s, hash); len(got) != 0 {
@@ -698,25 +699,26 @@ func TestArchiveCapRefusals(t *testing.T) {
 
 // TestBombTarStopsAtTheCap is the same discipline for a tar bomb read mid-stream.
 func TestBombTarStopsAtTheCap(t *testing.T) {
+	withBodyLimits(t, 1<<20, 4<<20)
 	s := newTestServer(t, "test-key")
 	base := createTestBin(t, s, "test-key")
 	hash := strings.Trim(base, "/")
 
 	zeros := strings.Repeat("\x00", 1<<20)
 	var entries []tarEntry
-	for i := range maxExtractTotal/(1<<20) + 2 {
+	for i := range int(maxExtractTotal/(1<<20)) + 2 {
 		entries = append(entries, tarFile(fmt.Sprintf("z%03d.txt", i), zeros))
 	}
 	body := makeTar(t, true, entries...)
-	if len(body) >= maxBodyBytes {
-		t.Fatalf("the tar bomb body is %d bytes, want it under 1 MiB", len(body))
+	if int64(len(body)) >= maxBodyBytes {
+		t.Fatalf("the tar bomb body is %d bytes, want it under maxBodyBytes (%d)", len(body), maxBodyBytes)
 	}
 	rec := put(t, s, base+"bomb.tgz", "test-key", string(body))
 	if rec.Code != http.StatusRequestEntityTooLarge {
 		t.Fatalf("PUT tar bomb = %d, want %d; body %q", rec.Code, http.StatusRequestEntityTooLarge, rec.Body.String())
 	}
-	if got := rec.Body.String(); got != apiEnvelope(http.StatusRequestEntityTooLarge, "archive unpacks over 32 MiB") {
-		t.Errorf("body = %q, want the archive unpacks over 32 MiB envelope", got)
+	if got := rec.Body.String(); got != apiEnvelope(http.StatusRequestEntityTooLarge, "archive unpacks over 512 MiB") {
+		t.Errorf("body = %q, want the archive unpacks over 512 MiB envelope", got)
 	}
 	if got := listingPaths(t, s, hash); len(got) != 0 {
 		t.Errorf("the tar bomb stored %v, want nothing", got)
@@ -785,21 +787,22 @@ func TestArchiveBodyUnderAPlainNameStoredRaw(t *testing.T) {
 	}
 }
 
-// TestArchiveBodyOverTheBodyCap keeps the unchanged 1 MiB MaxBytesReader answer for an
+// TestArchiveBodyOverTheBodyCap keeps the MaxBytesReader answer for an
 // archive-named upload too: the body cap comes before any extraction.
 func TestArchiveBodyOverTheBodyCap(t *testing.T) {
+	withBodyLimits(t, 1<<20, 4<<20)
 	s := newTestServer(t, "test-key")
 	base := createTestBin(t, s, "test-key")
 
-	// Stored, not deflated: the 1 MiB entry body stays 1 MiB of request body.
-	oversize := makeZip(t, zipEntry{name: "a.txt", body: strings.Repeat("x", maxBodyBytes),
+	// Stored, not deflated: the maxBodyBytes entry body plus zip framing exceeds maxBodyBytes.
+	oversize := makeZip(t, zipEntry{name: "a.txt", body: strings.Repeat("x", int(maxBodyBytes)),
 		header: func(h *zip.FileHeader) { h.Method = zip.Store }})
 	rec := put(t, s, base+"big.zip", "test-key", string(oversize))
 	if rec.Code != http.StatusRequestEntityTooLarge {
 		t.Fatalf("PUT oversized .zip = %d, want %d; body %q", rec.Code, http.StatusRequestEntityTooLarge, rec.Body.String())
 	}
-	if got := rec.Body.String(); got != apiEnvelope(http.StatusRequestEntityTooLarge, "body over 1 MiB") {
-		t.Errorf("body = %q, want the body over 1 MiB envelope", got)
+	if got := rec.Body.String(); got != apiEnvelope(http.StatusRequestEntityTooLarge, "body over 100 MiB") {
+		t.Errorf("body = %q, want the body over 100 MiB envelope", got)
 	}
 }
 
@@ -841,6 +844,7 @@ func TestArchiveChargingUnchanged(t *testing.T) {
 // across uploads: a good archive replaces what it names and leaves every other file
 // alone, a failing one afterwards changes nothing.
 func TestExtractionUpsertsAtomically(t *testing.T) {
+	withBodyLimits(t, 1<<20, 4<<20)
 	s := newTestServer(t, "test-key")
 	base := createTestBin(t, s, "test-key")
 	hash := strings.Trim(base, "/")
@@ -886,7 +890,7 @@ func TestExtractionUpsertsAtomically(t *testing.T) {
 	}
 
 	// A bomb mid-upload leaves the bin exactly as the good upload left it.
-	rec = put(t, s, base+"bomb.zip", "test-key", string(bombZipBody(t, maxExtractTotal/(1<<20)+2)))
+	rec = put(t, s, base+"bomb.zip", "test-key", string(bombZipBody(t, int(maxExtractTotal/(1<<20))+2)))
 	if rec.Code != http.StatusRequestEntityTooLarge {
 		t.Fatalf("PUT bomb = %d, want 413", rec.Code)
 	}
@@ -1142,27 +1146,28 @@ func TestNULInEntryNameRefused(t *testing.T) {
 // past its NUL terminator. The walk now reads that size the way archive/tar reads it, so
 // the entry after it is named.
 func TestTarBase256SizeFieldKeepsWalking(t *testing.T) {
+	withBodyLimits(t, 1<<20, 4<<20)
 	s := newTestServer(t, "test-key")
 	base := createTestBin(t, s, "test-key")
 	hash := strings.Trim(base, "/")
 
 	// Over the per-entry cap, and physically consistent: the 2 MiB of zeros are really in
-	// the archive — gzip is what keeps the request body far under the 1 MiB body cap — so
+	// the archive — gzip is what keeps the request body far under the body cap — so
 	// this is an archive whose own declared size the caps refuse, named the way the
 	// streaming refusal names the same breach. Nothing reaches the NUL-overrun entry, and
 	// the reader would have refused this archive too.
 	overBody := makeRawTar(t, true,
 		rawTarEntry{name: "big.txt", typ: tar.TypeReg, body: strings.Repeat("\x00", 2<<20), size: base256(t, 2<<20)},
 		rawTarEntry{name: "evil\x00.txt", typ: tar.TypeReg, body: "hostile"})
-	if len(overBody) >= maxBodyBytes {
-		t.Fatalf("the gzipped 2 MiB archive is %d bytes, want it well under 1 MiB", len(overBody))
+	if int64(len(overBody)) >= maxBodyBytes {
+		t.Fatalf("the gzipped 2 MiB archive is %d bytes, want it well under maxBodyBytes (%d)", len(overBody), maxBodyBytes)
 	}
 	rec := put(t, s, base+"over.tar.gz", "test-key", string(overBody))
 	if rec.Code != http.StatusRequestEntityTooLarge {
 		t.Fatalf("PUT over.tar.gz = %d, want %d; body %q", rec.Code, http.StatusRequestEntityTooLarge, rec.Body.String())
 	}
-	if got := rec.Body.String(); got != apiEnvelope(http.StatusRequestEntityTooLarge, "extracted file over 1 MiB") {
-		t.Errorf("over.tar.gz body = %q, want the extracted file over 1 MiB envelope", got)
+	if got := rec.Body.String(); got != apiEnvelope(http.StatusRequestEntityTooLarge, "extracted file over 100 MiB") {
+		t.Errorf("over.tar.gz body = %q, want the extracted file over 100 MiB envelope", got)
 	}
 	if got := listingPaths(t, s, hash); len(got) != 0 {
 		t.Errorf("the over-cap base-256 archive stored %v, want nothing", got)
@@ -1218,6 +1223,7 @@ func TestTarBase256SizeFieldKeepsWalking(t *testing.T) {
 // regular file with holes, archive/tar already materializes those holes, and GNU tar
 // --sparse writes exactly that. The caps count the bytes such an entry materializes to.
 func TestTarGNUSparseEntriesExtractAsFiles(t *testing.T) {
+	withBodyLimits(t, 1<<20, 4<<20)
 	s := newTestServer(t, "test-key")
 	base := createTestBin(t, s, "test-key")
 	hash := strings.Trim(base, "/")
@@ -1266,8 +1272,8 @@ func TestTarGNUSparseEntriesExtractAsFiles(t *testing.T) {
 	if rec.Code != http.StatusRequestEntityTooLarge {
 		t.Fatalf("PUT big.tar = %d, want %d; body %q", rec.Code, http.StatusRequestEntityTooLarge, rec.Body.String())
 	}
-	if got := rec.Body.String(); got != apiEnvelope(http.StatusRequestEntityTooLarge, "extracted file over 1 MiB") {
-		t.Errorf("big.tar body = %q, want the extracted file over 1 MiB envelope", got)
+	if got := rec.Body.String(); got != apiEnvelope(http.StatusRequestEntityTooLarge, "extracted file over 100 MiB") {
+		t.Errorf("big.tar body = %q, want the extracted file over 100 MiB envelope", got)
 	}
 
 	// gzipped too, which is the shape a sparse folder upload takes, and under its own

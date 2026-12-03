@@ -15,10 +15,11 @@ import (
 	"strings"
 )
 
-const (
-	maxArchiveEntries = 1000
-	maxExtractTotal   = 32 << 20
-)
+const maxArchiveEntries = 1000
+
+// maxExtractTotal caps total uncompressed bytes extracted from a single archive.
+// Kept as a var so bomb tests can scale it down without allocating 512 MiB.
+var maxExtractTotal int64 = 512 << 20
 
 type archiveKind int
 
@@ -70,7 +71,7 @@ func isZeroBlock(block []byte) bool {
 // NUL, so a header whose name field goes on past that terminator names a file no
 // filesystem can hold, and the entry would land under the shortened name the archive
 // never claimed. Anything this walk cannot trust — a block whose ustar magic or checksum
-// does not hold, a GNU sparse entry with its extra blocks, a walk past the 32 MiB cap, a
+// does not hold, a GNU sparse entry with its extra blocks, a walk past the 512 MiB cap, a
 // size field spelling a negative or unholdable number — ends the walk and leaves the
 // archive to the tar reader itself, so a genuine archive is never refused over a miscount.
 // A size field too big for octal digits is read the POSIX way rather than given up on
@@ -101,7 +102,7 @@ func tarRawEntryNames(r io.Reader) error {
 		if size > maxBodyBytes {
 			// A header claiming more than a bin file may hold, named exactly the way the
 			// streaming caps name the same breach once the bytes are read.
-			return sizeRefusal("extracted file over 1 MiB")
+			return sizeRefusal("extracted file over 100 MiB")
 		}
 		padded := (size + 511) / 512 * 512
 		if walked += 512 + padded; walked > maxExtractTotal {
@@ -335,7 +336,7 @@ func unnamedEntry(raw string) error {
 }
 
 // add validates one regular-file entry, reads it under the caps while streaming
-// (so a 1 MiB body claiming 4 GiB stops at the caps, not after inflation), and
+// (so a 100 MiB body claiming 4 GiB stops at the caps, not after inflation), and
 // appends it to the batch.
 func (c *extractCollector) add(p string, r io.Reader) error {
 	if c.seen[p] {
@@ -348,12 +349,12 @@ func (c *extractCollector) add(p string, r io.Reader) error {
 	if err != nil {
 		return err
 	}
-	if len(content) > maxBodyBytes {
-		return sizeRefusal("extracted file over 1 MiB")
+	if int64(len(content)) > maxBodyBytes {
+		return sizeRefusal("extracted file over 100 MiB")
 	}
 	c.total += int64(len(content))
 	if c.total > maxExtractTotal {
-		return sizeRefusal("archive unpacks over 32 MiB")
+		return sizeRefusal("archive unpacks over 512 MiB")
 	}
 	c.seen[p] = true
 	c.files = append(c.files, FilePut{Path: p, Content: content})

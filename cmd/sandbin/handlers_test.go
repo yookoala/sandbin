@@ -1139,28 +1139,70 @@ func TestRootPostIsGone(t *testing.T) {
 	}
 }
 
-func TestOversizeBody(t *testing.T) {
+func TestDefaultUploadLimitsAllowOverOneMiB(t *testing.T) {
+	if maxBodyBytes != 100<<20 {
+		t.Errorf("maxBodyBytes = %d, want %d (100 MiB)", maxBodyBytes, 100<<20)
+	}
+	if maxExtractTotal != 512<<20 {
+		t.Errorf("maxExtractTotal = %d, want %d (512 MiB)", maxExtractTotal, 512<<20)
+	}
+
 	h := newTestServer(t, "test-key")
 	base := createTestBin(t, h, "test-key")
 
-	oversize := strings.Repeat("x", maxBodyBytes+1)
+	payload := strings.Repeat("a", 2<<20)
+	rec := put(t, h, base+"two-mib.bin", "test-key", payload)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("PUT 2 MiB file = %d, want %d; body %q", rec.Code, http.StatusCreated, rec.Body.String())
+	}
+
+	rec = get(t, h, base+"two-mib.bin")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET 2 MiB file = %d, want %d", rec.Code, http.StatusOK)
+	}
+	body, err := io.ReadAll(rec.Body)
+	if err != nil {
+		t.Fatalf("read 2 MiB body: %v", err)
+	}
+	if len(body) != len(payload) {
+		t.Errorf("stored file is %d bytes, want %d", len(body), len(payload))
+	}
+}
+
+// withBodyLimits temporarily scales the package body and archive-extraction byte caps
+// for the duration of a test so boundary and bomb tests stay fast and memory-safe under -race.
+func withBodyLimits(t *testing.T, body, extract int64) {
+	t.Helper()
+	oldBody, oldExtract := maxBodyBytes, maxExtractTotal
+	maxBodyBytes, maxExtractTotal = body, extract
+	t.Cleanup(func() {
+		maxBodyBytes, maxExtractTotal = oldBody, oldExtract
+	})
+}
+
+func TestOversizeBody(t *testing.T) {
+	withBodyLimits(t, 1<<20, 4<<20)
+	h := newTestServer(t, "test-key")
+	base := createTestBin(t, h, "test-key")
+
+	oversize := strings.Repeat("x", int(maxBodyBytes)+1)
 	rec := put(t, h, base+"big.txt", "test-key", oversize)
 	if rec.Code != http.StatusRequestEntityTooLarge {
 		t.Fatalf("PUT oversized body = %d, want %d; body %q", rec.Code, http.StatusRequestEntityTooLarge, rec.Body.String())
 	}
-	if got := rec.Body.String(); got != apiEnvelope(http.StatusRequestEntityTooLarge, "body over 1 MiB") {
-		t.Errorf("body = %q, want the body over 1 MiB envelope", got)
+	if got := rec.Body.String(); got != apiEnvelope(http.StatusRequestEntityTooLarge, "body over 100 MiB") {
+		t.Errorf("body = %q, want the body over 100 MiB envelope", got)
 	}
 
-	rec = put(t, h, base+"big.txt", "test-key", strings.Repeat("x", 1<<20))
+	rec = put(t, h, base+"big.txt", "test-key", strings.Repeat("x", int(maxBodyBytes)))
 	if rec.Code != http.StatusCreated {
-		t.Errorf("PUT at the 1 MiB limit = %d, want %d", rec.Code, http.StatusCreated)
+		t.Errorf("PUT at the body limit = %d, want %d", rec.Code, http.StatusCreated)
 	}
 
 	rec = get(t, h, base+"big.txt")
 	body, _ := io.ReadAll(rec.Body)
-	if len(body) != 1<<20 {
-		t.Errorf("stored file is %d bytes, want %d", len(body), 1<<20)
+	if int64(len(body)) != maxBodyBytes {
+		t.Errorf("stored file is %d bytes, want %d", len(body), maxBodyBytes)
 	}
 }
 
@@ -3391,6 +3433,7 @@ func assertRefusalEnvelope(t *testing.T, what string, rec *httptest.ResponseReco
 // sentence and its unchanged status — the 404 pair reads bin not found and path not found, and
 // the archive family carries its dynamic 400/413 status inside the code field.
 func TestFileRouteRefusalsAreEnvelopes(t *testing.T) {
+	withBodyLimits(t, 1<<20, 4<<20)
 	s := newTestServer(t, "test-key")
 	base := createTestBin(t, s, "test-key")
 
@@ -3400,15 +3443,15 @@ func TestFileRouteRefusalsAreEnvelopes(t *testing.T) {
 		http.StatusMethodNotAllowed, "method not allowed")
 	assertRefusalEnvelope(t, "PUT a dot path", put(t, s, base+"./x", "test-key", "x"),
 		http.StatusBadRequest, "path must not contain ., .., // or a trailing slash")
-	assertRefusalEnvelope(t, "PUT an over-1-MiB body", put(t, s, base+"big.txt", "test-key", strings.Repeat("x", maxBodyBytes+1)),
-		http.StatusRequestEntityTooLarge, "body over 1 MiB")
+	assertRefusalEnvelope(t, "PUT an over-100-MiB body", put(t, s, base+"big.txt", "test-key", strings.Repeat("x", int(maxBodyBytes)+1)),
+		http.StatusRequestEntityTooLarge, "body over 100 MiB")
 
 	slip := makeZip(t, zipEntry{name: "../escape", body: "hostile"})
 	assertRefusalEnvelope(t, "PUT a zip whose entry escapes the bin", put(t, s, base+"slip.zip", "test-key", string(slip)),
 		http.StatusBadRequest, "path must not escape the bin")
-	over := makeZip(t, zipEntry{name: "big.txt", body: strings.Repeat("x", maxBodyBytes+1)})
-	assertRefusalEnvelope(t, "PUT a zip with an entry over 1 MiB", put(t, s, base+"over.zip", "test-key", string(over)),
-		http.StatusRequestEntityTooLarge, "extracted file over 1 MiB")
+	over := makeZip(t, zipEntry{name: "big.txt", body: strings.Repeat("x", int(maxBodyBytes)+1)})
+	assertRefusalEnvelope(t, "PUT a zip with an entry over 100 MiB", put(t, s, base+"over.zip", "test-key", string(over)),
+		http.StatusRequestEntityTooLarge, "extracted file over 100 MiB")
 
 	assertRefusalEnvelope(t, "DELETE a path nothing lives under", del(t, s, base+"gone.txt", "test-key"),
 		http.StatusNotFound, "path not found")

@@ -19,7 +19,7 @@ import (
 )
 
 // maxJSONBodyBytes caps every JSON body on /api, which is a much smaller shape than the
-// 1 MiB a file PUT may carry.
+// 100 MiB a file PUT may carry.
 const maxJSONBodyBytes = 64 << 10
 
 // apiRoutes dispatches the whole /api surface — the API index on the bare /api, plus the GET
