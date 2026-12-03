@@ -265,15 +265,26 @@ func (s *server) requireKey(w http.ResponseWriter, r *http.Request) bool {
 }
 
 // getFile answers GET on a bin path: the bin base serves its stored index.html raw or the
-// file listing; a stored path under the bin serves its bytes, except a .md or .ansi file,
-// which answers the branded preview shell (or its stored bytes on ?raw=1 or ?raw=true); a
-// miss under a bin holding a root 404.html serves that page at 404, and anything else is the
-// pretty bin-content-not-found page. Only GET reaches it: HEAD and every other method on a
-// bin path are the plain 405 binRoutes answers.
+// file listing; a trailing-slash path serves that subfolder's stored index.html raw (or falls
+// through to 404 if none exists); a stored path under the bin serves its bytes, except a .md
+// or .ansi file, which answers the branded preview shell (or its stored bytes on ?raw=1 or
+// ?raw=true); an unslashed path that misses an exact file but matches a stored
+// {dir}/index.html redirects 301 to the slashed canonical URL (after bin authorization); any
+// other miss under a bin holding a root 404.html serves that page at 404, and anything else
+// is the pretty bin-content-not-found page. Only GET reaches it: HEAD and every other method
+// on a bin path are the plain 405 binRoutes answers.
 func (s *server) getFile(w http.ResponseWriter, r *http.Request, hash, sub string) {
+	trailingSlash := false
 	if sub != "" {
+		candidate := sub
+		if strings.HasSuffix(sub, "/") {
+			if trimmed := strings.TrimSuffix(sub, "/"); trimmed != "" && trimmed != "." {
+				candidate = trimmed
+				trailingSlash = true
+			}
+		}
 		var err error
-		if sub, err = cleanPath(sub); err != nil {
+		if sub, err = cleanPath(candidate); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
@@ -319,6 +330,23 @@ func (s *server) getFile(w http.ResponseWriter, r *http.Request, hash, sub strin
 		return
 	}
 
+	if trailingSlash {
+		indexPath := sub + "/index.html"
+		content, ok, err := s.store.GetFile(hash, indexPath)
+		if err != nil {
+			log.Printf("get %q in bin %q: %v", indexPath, hash, err)
+			http.Error(w, "could not read file", http.StatusInternalServerError)
+			return
+		}
+		if !ok {
+			s.serveBinNotFound(w, r, hash)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Write(content)
+		return
+	}
+
 	content, ok, err := s.store.GetFile(hash, sub)
 	if err != nil {
 		log.Printf("get %q in bin %q: %v", sub, hash, err)
@@ -326,23 +354,20 @@ func (s *server) getFile(w http.ResponseWriter, r *http.Request, hash, sub strin
 		return
 	}
 	if !ok {
-		// A bin whose files include a root 404.html answers an unmatched path with that page
-		// and keeps the status 404, which is how a single-page app serves its own routes out
-		// of a bin. Only the root file counts, mirroring the index.html check above, and only
-		// a GET gets here at all.
-		fallback, have, err := s.store.GetFile(hash, "404.html")
-		if err != nil {
-			log.Printf("get the fallback of bin %q: %v", hash, err)
+		indexPath := sub + "/index.html"
+		if _, hasIndex, err := s.store.GetFile(hash, indexPath); err != nil {
+			log.Printf("get %q in bin %q: %v", indexPath, hash, err)
 			http.Error(w, "could not read file", http.StatusInternalServerError)
 			return
-		}
-		if have {
-			w.Header().Set("Content-Type", "text/html; charset=utf-8")
-			w.WriteHeader(http.StatusNotFound)
-			w.Write(fallback)
+		} else if hasIndex {
+			target := r.URL.EscapedPath() + "/"
+			if r.URL.RawQuery != "" {
+				target += "?" + r.URL.RawQuery
+			}
+			http.Redirect(w, r, target, http.StatusMovedPermanently)
 			return
 		}
-		s.writeNotFoundPage(w, r, nfBinContentNotFound)
+		s.serveBinNotFound(w, r, hash)
 		return
 	}
 	// A .md or .ansi file is a preview: rendered into the branded shell (no breadcrumb — a
@@ -382,6 +407,26 @@ func (s *server) getFile(w http.ResponseWriter, r *http.Request, hash, sub strin
 	}
 	w.Header().Set("Content-Type", contentType(sub, content))
 	w.Write(content)
+}
+
+// serveBinNotFound answers an unmatched GET under an existing bin: a bin whose files include a
+// root 404.html answers with that page and keeps the status 404, which is how a single-page app
+// serves its own routes out of a bin. Only the root file counts, mirroring the index.html check
+// above, and otherwise the pretty bin-content-not-found page is served.
+func (s *server) serveBinNotFound(w http.ResponseWriter, r *http.Request, hash string) {
+	fallback, have, err := s.store.GetFile(hash, "404.html")
+	if err != nil {
+		log.Printf("get the fallback of bin %q: %v", hash, err)
+		http.Error(w, "could not read file", http.StatusInternalServerError)
+		return
+	}
+	if have {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.WriteHeader(http.StatusNotFound)
+		w.Write(fallback)
+		return
+	}
+	s.writeNotFoundPage(w, r, nfBinContentNotFound)
 }
 
 func (s *server) putFile(w http.ResponseWriter, r *http.Request, hash, sub string) {

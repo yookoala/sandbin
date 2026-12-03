@@ -1398,23 +1398,30 @@ func TestPathTraversal(t *testing.T) {
 
 	for _, bad := range []struct {
 		path, want string
+		// getFolder marks a single-trailing-slash path that PUT still rejects with 400
+		// while GET treats it as a subfolder index.html lookup (covered by
+		// TestSubfolderIndexHTML and TestGetMalformedTrailingSlashesStay400).
+		getFolder bool
 	}{
-		{"../secret", "path must not escape the bin"},
-		{"a/../../secret", "path must not contain ., .., // or a trailing slash"},
-		{"a/../../x", "path must not contain ., .., // or a trailing slash"},
-		{"..", "path must not escape the bin"},
-		{"../other/page.html", "path must not escape the bin"}, // path.Clean leaves a leading .. alone
-		{"./x", "path must not contain ., .., // or a trailing slash"},
-		{"a//b", "path must not contain ., .., // or a trailing slash"},
-		{"a/", "path must not contain ., .., // or a trailing slash"},
-		{"a/\\b", "path may not contain backslashes"},
-		{"/abs", "path must be relative"},
-		{strings.Repeat("a/", 20) + "x", "path has too many segments"},
-		{strings.Repeat("a", maxPathLen+1), "path too long"},
+		{path: "../secret", want: "path must not escape the bin"},
+		{path: "a/../../secret", want: "path must not contain ., .., // or a trailing slash"},
+		{path: "a/../../x", want: "path must not contain ., .., // or a trailing slash"},
+		{path: "..", want: "path must not escape the bin"},
+		{path: "../other/page.html", want: "path must not escape the bin"}, // path.Clean leaves a leading .. alone
+		{path: "./x", want: "path must not contain ., .., // or a trailing slash"},
+		{path: "a//b", want: "path must not contain ., .., // or a trailing slash"},
+		{path: "a/", want: "path must not contain ., .., // or a trailing slash", getFolder: true},
+		{path: "a/\\b", want: "path may not contain backslashes"},
+		{path: "/abs", want: "path must be relative"},
+		{path: strings.Repeat("a/", 20) + "x", want: "path has too many segments"},
+		{path: strings.Repeat("a", maxPathLen+1), want: "path too long"},
 	} {
 		rec := put(t, h, base+bad.path, "test-key", "x")
 		if rec.Code != http.StatusBadRequest || rec.Body.String() != apiEnvelope(http.StatusBadRequest, bad.want) {
 			t.Errorf("PUT %q = %d; body %q, want the %q envelope", bad.path, rec.Code, rec.Body.String(), bad.want)
+		}
+		if bad.getFolder {
+			continue
 		}
 		rec = get(t, h, base+bad.path)
 		if rec.Code != http.StatusBadRequest {
@@ -3247,5 +3254,238 @@ func TestDotPathRefusalFollowsMethod(t *testing.T) {
 	rec = get(t, s, "/../x")
 	if rec.Code != http.StatusBadRequest || rec.Body.String() != classSentence+"\n" {
 		t.Errorf("GET /../x = %d, body %q; want 400 and the plain sentence unchanged", rec.Code, rec.Body.String())
+	}
+}
+
+func TestSubfolderIndexHTML(t *testing.T) {
+	s := newTestServer(t, "test-key")
+	base := createTestBin(t, s, "test-key")
+
+	const mypathHTML = "<h1>mypath index</h1>"
+	const deepHTML = "<h1>deep nested index</h1>"
+	const spaceHTML = "<h1>spaced folder index</h1>"
+
+	for p, body := range map[string]string{
+		"mypath/index.html":   mypathHTML,
+		"a/b/c/index.html":    deepHTML,
+		"my%20dir/index.html": spaceHTML,
+	} {
+		if rec := put(t, s, base+p, "test-key", body); rec.Code != http.StatusCreated {
+			t.Fatalf("PUT %s = %d, want %d; body %q", p, rec.Code, http.StatusCreated, rec.Body.String())
+		}
+	}
+
+	// Trailing slash serves subfolder index.html raw.
+	rec := get(t, s, base+"mypath/")
+	if rec.Code != http.StatusOK || rec.Body.String() != mypathHTML {
+		t.Errorf("GET mypath/ = %d, body %q; want 200 %q", rec.Code, rec.Body.String(), mypathHTML)
+	}
+	if ct := rec.Header().Get("Content-Type"); ct != "text/html; charset=utf-8" {
+		t.Errorf("GET mypath/ Content-Type = %q, want text/html; charset=utf-8", ct)
+	}
+
+	// Deeply nested subfolder trailing slash serves a/b/c/index.html raw.
+	rec = get(t, s, base+"a/b/c/")
+	if rec.Code != http.StatusOK || rec.Body.String() != deepHTML {
+		t.Errorf("GET a/b/c/ = %d, body %q; want 200 %q", rec.Code, rec.Body.String(), deepHTML)
+	}
+	if ct := rec.Header().Get("Content-Type"); ct != "text/html; charset=utf-8" {
+		t.Errorf("GET a/b/c/ Content-Type = %q, want text/html; charset=utf-8", ct)
+	}
+
+	// Unslashed subfolder redirects 301 to the slashed canonical URL.
+	rec = get(t, s, base+"mypath")
+	if rec.Code != http.StatusMovedPermanently {
+		t.Errorf("GET mypath = %d, want %d; body %q", rec.Code, http.StatusMovedPermanently, rec.Body.String())
+	}
+	if loc := rec.Header().Get("Location"); loc != base+"mypath/" {
+		t.Errorf("GET mypath Location = %q, want %q", loc, base+"mypath/")
+	}
+
+	// Query string survives the 301 redirect.
+	rec = get(t, s, base+"mypath?tab=1&x=2")
+	if rec.Code != http.StatusMovedPermanently {
+		t.Errorf("GET mypath?tab=1&x=2 = %d, want %d", rec.Code, http.StatusMovedPermanently)
+	}
+	if loc := rec.Header().Get("Location"); loc != base+"mypath/?tab=1&x=2" {
+		t.Errorf("GET mypath?tab=1&x=2 Location = %q, want %q", loc, base+"mypath/?tab=1&x=2")
+	}
+
+	// Percent-encoding survives the 301 redirect and the trailing-slash GET serves 200.
+	rec = get(t, s, base+"my%20dir?q=1")
+	if rec.Code != http.StatusMovedPermanently {
+		t.Errorf("GET my%%20dir?q=1 = %d, want %d", rec.Code, http.StatusMovedPermanently)
+	}
+	if loc := rec.Header().Get("Location"); loc != base+"my%20dir/?q=1" {
+		t.Errorf("GET my%%20dir?q=1 Location = %q, want %q", loc, base+"my%20dir/?q=1")
+	}
+	rec = get(t, s, base+"my%20dir/")
+	if rec.Code != http.StatusOK || rec.Body.String() != spaceHTML {
+		t.Errorf("GET my%%20dir/ = %d, body %q; want 200 %q", rec.Code, rec.Body.String(), spaceHTML)
+	}
+	if ct := rec.Header().Get("Content-Type"); ct != "text/html; charset=utf-8" {
+		t.Errorf("GET my%%20dir/ Content-Type = %q, want text/html; charset=utf-8", ct)
+	}
+
+	// Direct index.html path still serves 200.
+	rec = get(t, s, base+"mypath/index.html")
+	if rec.Code != http.StatusOK || rec.Body.String() != mypathHTML {
+		t.Errorf("GET mypath/index.html = %d, body %q; want 200 %q", rec.Code, rec.Body.String(), mypathHTML)
+	}
+}
+
+func TestSubfolderWithoutIndexFallsThroughTo404(t *testing.T) {
+	s := newTestServer(t, "test-key")
+	base := createTestBin(t, s, "test-key")
+
+	if rec := put(t, s, base+"assets/app.js", "test-key", "console.log(1);"); rec.Code != http.StatusCreated {
+		t.Fatalf("PUT assets/app.js = %d, want %d", rec.Code, http.StatusCreated)
+	}
+
+	// Without root 404.html, both slashed and unslashed requests to a folder lacking index.html
+	// fall through to the pretty bin-content-not-found 404 (never 301, never directory listing).
+	for _, p := range []string{"assets/", "assets"} {
+		rec := get(t, s, base+p)
+		if rec.Code != http.StatusNotFound {
+			t.Errorf("GET %s without 404.html = %d, want 404; Location %q", p, rec.Code, rec.Header().Get("Location"))
+			continue
+		}
+		checkPrettyNotFoundPage(t, rec.Body.String(), "bin content not found")
+		if strings.Contains(rec.Body.String(), "assets/app.js") {
+			t.Errorf("GET %s rendered a directory listing:\n%s", p, rec.Body.String())
+		}
+	}
+
+	// With root 404.html and a separate folder holding index.html, missing-index folders serve
+	// root 404.html at 404 while folders with index.html still serve 200.
+	const mypathHTML = "<h1>mypath page</h1>"
+	if rec := put(t, s, base+"404.html", "test-key", fallbackBody); rec.Code != http.StatusCreated {
+		t.Fatalf("PUT 404.html = %d, want %d", rec.Code, http.StatusCreated)
+	}
+	if rec := put(t, s, base+"mypath/index.html", "test-key", mypathHTML); rec.Code != http.StatusCreated {
+		t.Fatalf("PUT mypath/index.html = %d, want %d", rec.Code, http.StatusCreated)
+	}
+
+	for _, p := range []string{"assets/", "assets"} {
+		rec := get(t, s, base+p)
+		if rec.Code != http.StatusNotFound || rec.Body.String() != fallbackBody {
+			t.Errorf("GET %s with 404.html = %d, body %q; want 404 and root 404.html", p, rec.Code, rec.Body.String())
+		}
+		if ct := rec.Header().Get("Content-Type"); ct != "text/html; charset=utf-8" {
+			t.Errorf("GET %s Content-Type = %q, want text/html; charset=utf-8", p, ct)
+		}
+	}
+
+	rec := get(t, s, base+"mypath/")
+	if rec.Code != http.StatusOK || rec.Body.String() != mypathHTML {
+		t.Errorf("GET mypath/ with 404.html present = %d, body %q; want 200 %q", rec.Code, rec.Body.String(), mypathHTML)
+	}
+}
+
+func TestSubfolderFileVsFolderPrecedence(t *testing.T) {
+	s := newTestServer(t, "test-key")
+	base := createTestBin(t, s, "test-key")
+
+	// Plain file only: unslashed serves the file; trailing slash is 404 and never serves the plain file.
+	if rec := put(t, s, base+"item", "test-key", "plain item"); rec.Code != http.StatusCreated {
+		t.Fatalf("PUT item = %d, want %d", rec.Code, http.StatusCreated)
+	}
+	if rec := get(t, s, base+"item"); rec.Code != http.StatusOK || rec.Body.String() != "plain item" {
+		t.Errorf("GET item = %d, body %q; want 200 \"plain item\"", rec.Code, rec.Body.String())
+	}
+	rec := get(t, s, base+"item/")
+	if rec.Code != http.StatusNotFound {
+		t.Errorf("GET item/ = %d, body %q; want 404 (never serve plain file on trailing slash)", rec.Code, rec.Body.String())
+	} else {
+		checkPrettyNotFoundPage(t, rec.Body.String(), "bin content not found")
+	}
+
+	// Both exact file "both" and "both/index.html": unslashed serves exact file, slashed serves index.html.
+	if rec := put(t, s, base+"both", "test-key", "exact file body"); rec.Code != http.StatusCreated {
+		t.Fatalf("PUT both = %d, want %d", rec.Code, http.StatusCreated)
+	}
+	if rec := put(t, s, base+"both/index.html", "test-key", "<h1>folder index</h1>"); rec.Code != http.StatusCreated {
+		t.Fatalf("PUT both/index.html = %d, want %d", rec.Code, http.StatusCreated)
+	}
+	if rec := get(t, s, base+"both"); rec.Code != http.StatusOK || rec.Body.String() != "exact file body" {
+		t.Errorf("GET both = %d, body %q; want 200 \"exact file body\"", rec.Code, rec.Body.String())
+	}
+	rec = get(t, s, base+"both/")
+	if rec.Code != http.StatusOK || rec.Body.String() != "<h1>folder index</h1>" {
+		t.Errorf("GET both/ = %d, body %q; want 200 \"<h1>folder index</h1>\"", rec.Code, rec.Body.String())
+	}
+	if ct := rec.Header().Get("Content-Type"); ct != "text/html; charset=utf-8" {
+		t.Errorf("GET both/ Content-Type = %q, want text/html; charset=utf-8", ct)
+	}
+}
+
+func TestSubfolderProtectedBinRequiresAuthBeforeRedirect(t *testing.T) {
+	s := newTestServer(t, "test-key")
+	base := createTestBinWithPassword(t, s, "sesame")
+	hash := strings.Trim(base, "/")
+
+	const secretHTML = "<h1>top secret</h1>"
+	req := httptest.NewRequest(http.MethodPut, base+"secret/index.html", strings.NewReader(secretHTML))
+	req.Header.Set("X-API-Key", "test-key")
+	req.SetBasicAuth(hash, "sesame")
+	rec := httptest.NewRecorder()
+	s.ServeHTTP(rec, req)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("PUT secret/index.html = %d, want %d; body %q", rec.Code, http.StatusCreated, rec.Body.String())
+	}
+
+	// Unauthenticated requests to both unslashed and slashed subfolder must return 401 (never 301).
+	for _, p := range []string{"secret", "secret/"} {
+		rec := get(t, s, base+p)
+		if rec.Code != http.StatusUnauthorized {
+			t.Errorf("unauthenticated GET %s = %d, want 401; Location %q", p, rec.Code, rec.Header().Get("Location"))
+		}
+		if www := rec.Header().Get("WWW-Authenticate"); www != `Basic realm="sandbin"` {
+			t.Errorf("unauthenticated GET %s WWW-Authenticate = %q, want Basic realm=\"sandbin\"", p, www)
+		}
+		if loc := rec.Header().Get("Location"); loc != "" {
+			t.Errorf("unauthenticated GET %s leaked Location = %q", p, loc)
+		}
+	}
+
+	// Authenticated unslashed request redirects 301 to /{hash}/secret/.
+	req = httptest.NewRequest(http.MethodGet, base+"secret", nil)
+	req.SetBasicAuth(hash, "sesame")
+	rec = httptest.NewRecorder()
+	s.ServeHTTP(rec, req)
+	if rec.Code != http.StatusMovedPermanently || rec.Header().Get("Location") != base+"secret/" {
+		t.Errorf("authenticated GET secret = %d, Location %q; want 301 %q", rec.Code, rec.Header().Get("Location"), base+"secret/")
+	}
+
+	// Authenticated slashed request serves secret/index.html at 200.
+	req = httptest.NewRequest(http.MethodGet, base+"secret/", nil)
+	req.SetBasicAuth(hash, "sesame")
+	rec = httptest.NewRecorder()
+	s.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || rec.Body.String() != secretHTML {
+		t.Errorf("authenticated GET secret/ = %d, body %q; want 200 %q", rec.Code, rec.Body.String(), secretHTML)
+	}
+	if ct := rec.Header().Get("Content-Type"); ct != "text/html; charset=utf-8" {
+		t.Errorf("authenticated GET secret/ Content-Type = %q, want text/html; charset=utf-8", ct)
+	}
+}
+
+func TestGetMalformedTrailingSlashesStay400(t *testing.T) {
+	s := newTestServer(t, "test-key")
+	base := createTestBin(t, s, "test-key")
+
+	// Seed root and nested index.html so any accidental normalization would serve 200 instead of 400.
+	if rec := put(t, s, base+"index.html", "test-key", "<h1>root</h1>"); rec.Code != http.StatusCreated {
+		t.Fatalf("PUT index.html = %d, want %d", rec.Code, http.StatusCreated)
+	}
+	if rec := put(t, s, base+"a/index.html", "test-key", "<h1>a</h1>"); rec.Code != http.StatusCreated {
+		t.Fatalf("PUT a/index.html = %d, want %d", rec.Code, http.StatusCreated)
+	}
+
+	for _, bad := range []string{"/", "./", "a//", "a/./", "a/../", "../"} {
+		rec := get(t, s, base+bad)
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("GET %s%s = %d, want %d; body %q", base, bad, rec.Code, http.StatusBadRequest, rec.Body.String())
+		}
 	}
 }
