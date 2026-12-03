@@ -527,8 +527,8 @@ bin; a bin without one answers the `404 Not Found` page `bin content not found`.
 
 ### `PUT` — upload a file
 
-Key-checked; a protected bin also needs its Basic Auth. Every `PUT` body is capped at 1 MiB —
-over it is the `413` envelope `body over 1 MiB`. A rejected path (an escaping or malformed
+Key-checked; a protected bin also needs its Basic Auth. Every `PUT` body is capped at 100 MiB —
+over it is the `413` envelope `body over 100 MiB`. A rejected path (an escaping or malformed
 name) is the `400` envelope, and a `PUT` at the bare bin base is the `400` envelope `empty
 path`. An upload lands
 as a plain file, except one named as an archive, which unpacks instead: two usages, split
@@ -621,10 +621,10 @@ Entry names are checked before anything is stored, on the name the archive itsel
   extracts as one: the holes fill out to the size the entry claims, and the caps below count
   the bytes it fills out to.
 
-Inside the unchanged 1 MiB body cap, each entry unpacks to at most 1 MiB, one archive holds
-at most 1000 entries and unpacks at most 32 MiB in total — checked while streaming, so a
+Inside the 100 MiB body cap, each entry unpacks to at most 100 MiB, one archive holds
+at most 1000 entries and unpacks at most 512 MiB in total — checked while streaming, so a
 decompression bomb stops at its caps instead of at the server's memory: a breach is `413
-extracted file over 1 MiB`, `archive has over 1000 files` or `archive unpacks over 32 MiB`,
+extracted file over 100 MiB`, `archive has over 1000 files` or `archive unpacks over 512 MiB`,
 and nothing is stored.
 
 A successful extraction stores all entries or none, replaces the paths it names and never

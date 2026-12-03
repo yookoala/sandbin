@@ -29,7 +29,7 @@ out as the `password` of the create body and as Basic Auth (user name = bin hash
 upload.
 Names follow the same rules wherever a verb takes one: a name that starts with `-` goes after
 `--` (`sandbin-client upload -- -draft.html`), and every name is checked locally before
-anything is sent — an absolute path, a `..` segment or a file over 1 MiB fails locally instead
+anything is sent — an absolute path, a `..` segment or a file over 100 MiB fails locally instead
 of costing a request. A misused verb reports its misuse followed by its own usage.
 
 ## upload
@@ -117,11 +117,11 @@ out exactly folder-relative, never `projects/projects/`.
 The folder is checked before any request, the way upload names are checked: `.` and absolute
 folder arguments are refused (`--archive names a folder` — the base path of a bin must name a
 folder), as are a missing path, a plain file instead of a folder, a symlink or other
-non-regular entry inside it (`<path> is not a regular file`), a file over 1 MiB
-(`<path> is over 1 MiB`), more than 1000 files (`folder has over 1000 files`), more than 32 MiB
-of total content (`folder unpacks over 32 MiB`), entry names past the server's path limits, a
-folder holding no files at all (`folder contains no files`), and a built archive over 1 MiB
-(`archive is over 1 MiB`). The temp file is removed on every exit path.
+non-regular entry inside it (`<path> is not a regular file`), a file over 100 MiB
+(`<path> is over 100 MiB`), more than 1000 files (`folder has over 1000 files`), more than 512 MiB
+of total content (`folder unpacks over 512 MiB`), entry names past the server's path limits, a
+folder holding no files at all (`folder contains no files`), and a built archive over 100 MiB
+(`archive is over 100 MiB`). The temp file is removed on every exit path.
 
 `--archive` combines with file arguments and `--name` stdin in one `upload` run — the archive
 uploads last — and piped stdin with no `--name` is refused in an `--archive` run exactly as it
