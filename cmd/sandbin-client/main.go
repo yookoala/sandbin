@@ -23,16 +23,21 @@ import (
 )
 
 const (
-	defaultURL   = "http://localhost:8080"
-	maxBodyBytes = 1 << 20 // the same 1 MiB cap the server puts on a PUT body
-	maxPathLen   = 256
-	maxPathSegs  = 16
+	defaultURL  = "http://localhost:8080"
+	maxPathLen  = 256
+	maxPathSegs = 16
 	// The same caps the server puts on the two metadata headers.
 	maxTitleBytes       = 200
 	maxDescriptionBytes = 2000
-	// The same caps the server puts on an extracted archive.
+	// The same entry count cap the server puts on an extracted archive.
 	maxArchiveEntries = 1000
-	maxExtractTotal   = 32 << 20
+)
+
+// The same body and archive-extraction byte caps the server enforces. Kept as
+// vars so boundary tests can scale them down without allocating 100–512 MiB.
+var (
+	maxBodyBytes    int64 = 100 << 20 // 100 MiB per PUT body
+	maxExtractTotal int64 = 512 << 20 // 512 MiB total unpacked per archive
 )
 
 func main() {
@@ -1023,7 +1028,7 @@ func resolveExistingBin(c *client, dir string, cfg clientConfig, cfgFound bool, 
 }
 
 // uploadTargets cleans every upload name and checks each local file exists and fits the
-// 1 MiB body cap, all before the first request, so a bad argument cannot leave half a
+// 100 MiB body cap, all before the first request, so a bad argument cannot leave half a
 // prototype uploaded. The cleaned stdin name is returned separately.
 func uploadTargets(args []string, nameFlag string, stdin io.Reader) ([]string, string, error) {
 	if len(args) == 0 && nameFlag == "" {
@@ -1047,7 +1052,7 @@ func uploadTargets(args []string, nameFlag string, stdin io.Reader) ([]string, s
 			return nil, "", fmt.Errorf("%s: is a directory, not a file", name)
 		}
 		if info.Size() > maxBodyBytes {
-			return nil, "", fmt.Errorf("%s: body over 1 MiB", name)
+			return nil, "", fmt.Errorf("%s: body over 100 MiB", name)
 		}
 		names = append(names, name)
 	}
@@ -1162,12 +1167,12 @@ func cleanArchiveFolder(raw string) (string, error) {
 
 // buildArchive walks the folder with filepath.WalkDir, which is lexicographic so runs are
 // deterministic, and refuses everything the server would refuse anyway: non-regular
-// entries, files over the 1 MiB body cap, more than the 1000 entries an archive may hold,
+// entries, files over the 100 MiB body cap, more than the 1000 entries an archive may hold,
 // more total bytes than an extraction may unpack, entry paths the server's cleanPath would
 // refuse, and a folder that holds no files at all. What survives goes into a fresh
 // os.CreateTemp .tar.gz whose entries carry the folder's relative path verbatim, so the
 // bin's paths come out exactly folder-relative. The archive file itself is capped at
-// 1 MiB, the cap every PUT body obeys. On any failure the temp file is already removed;
+// 100 MiB, the cap every PUT body obeys. On any failure the temp file is already removed;
 // the caller removes it on success.
 func buildArchive(folder string) (name string, err error) {
 	tmp, err := os.CreateTemp("", "sandbin-archive-*.tar.gz")
@@ -1203,7 +1208,7 @@ func buildArchive(folder string) (name string, err error) {
 			return err
 		}
 		if info.Size() > maxBodyBytes {
-			return fmt.Errorf("%s is over 1 MiB", entry)
+			return fmt.Errorf("%s is over 100 MiB", entry)
 		}
 		files++
 		if files > maxArchiveEntries {
@@ -1211,7 +1216,7 @@ func buildArchive(folder string) (name string, err error) {
 		}
 		total += info.Size()
 		if total > maxExtractTotal {
-			return errors.New("folder unpacks over 32 MiB")
+			return errors.New("folder unpacks over 512 MiB")
 		}
 		hdr := &tar.Header{Name: entry, Typeflag: tar.TypeReg, Mode: int64(info.Mode().Perm()), Size: info.Size(), ModTime: info.ModTime()}
 		if err := tw.WriteHeader(hdr); err != nil {
@@ -1245,7 +1250,7 @@ func buildArchive(folder string) (name string, err error) {
 		return "", err
 	}
 	if info.Size() > maxBodyBytes {
-		return "", errors.New("archive is over 1 MiB")
+		return "", errors.New("archive is over 100 MiB")
 	}
 	name = tmpName
 	return name, nil
@@ -1261,14 +1266,14 @@ func uploadFile(c *client, bin, name string) (bool, int, error) {
 	return c.putFile(bin, name, f)
 }
 
-// readStdin takes the piped-in body, capped at the same 1 MiB the server enforces.
+// readStdin takes the piped-in body, capped at the same 100 MiB the server enforces.
 func readStdin(stdin io.Reader) ([]byte, error) {
 	body, err := io.ReadAll(io.LimitReader(stdin, maxBodyBytes+1))
 	if err != nil {
 		return nil, fmt.Errorf("read stdin: %v", err)
 	}
-	if len(body) > maxBodyBytes {
-		return nil, errors.New("stdin over 1 MiB")
+	if int64(len(body)) > maxBodyBytes {
+		return nil, errors.New("stdin over 100 MiB")
 	}
 	return body, nil
 }

@@ -172,6 +172,7 @@ func TestArchiveRawModeWithNoExtract(t *testing.T) {
 // TestArchivePreflightRefusals makes every folder-shaped refusal land with zero
 // requests and no bin created, the way the client refuses bad names today.
 func TestArchivePreflightRefusals(t *testing.T) {
+	withClientLimits(t, 1<<20, 4<<20)
 	cases := []struct {
 		name  string
 		setup func(t *testing.T)
@@ -191,16 +192,16 @@ func TestArchivePreflightRefusals(t *testing.T) {
 				t.Fatalf("symlink: %v", err)
 			}
 		}, []string{"--archive", "snafu"}, "snafu/link is not a regular file"},
-		{"file over 1 MiB", func(t *testing.T) {
-			writeWorkDirFile(t, "fat/big.bin", strings.Repeat("x", maxBodyBytes+1))
-		}, []string{"--archive", "fat"}, "fat/big.bin is over 1 MiB"},
+		{"file over 100 MiB", func(t *testing.T) {
+			writeWorkDirFile(t, "fat/big.bin", strings.Repeat("x", int(maxBodyBytes)+1))
+		}, []string{"--archive", "fat"}, "fat/big.bin is over 100 MiB"},
 		{"over 1000 files", func(t *testing.T) {
 			for i := range maxArchiveEntries + 1 {
 				writeWorkDirFile(t, fmt.Sprintf("many/f%04d.txt", i), "x")
 			}
 		}, []string{"--archive", "many"}, "folder has over 1000 files"},
-		{"over 32 MiB total", func(t *testing.T) {
-			for i := range maxExtractTotal/(1<<20) + 1 {
+		{"over 512 MiB total", func(t *testing.T) {
+			for i := range int(maxExtractTotal/(1<<20)) + 1 {
 				name := fmt.Sprintf("huge/z%03d.bin", i)
 				if err := os.MkdirAll(filepath.Dir(name), 0755); err != nil {
 					t.Fatalf("mkdir: %v", err)
@@ -214,7 +215,7 @@ func TestArchivePreflightRefusals(t *testing.T) {
 				}
 				fh.Close()
 			}
-		}, []string{"--archive", "huge"}, "folder unpacks over 32 MiB"},
+		}, []string{"--archive", "huge"}, "folder unpacks over 512 MiB"},
 		{"no regular files", func(t *testing.T) {
 			if err := os.MkdirAll("empty/only/dirs", 0755); err != nil {
 				t.Fatalf("mkdir: %v", err)
@@ -342,11 +343,12 @@ func TestArchiveRefusesPipedStdinWithoutAName(t *testing.T) {
 	}
 }
 
-// TestArchiveOverOneMiBRefusesBeforeAnyRequest is the one client-side cap that can only be
+// TestArchiveOverBodyCapRefusesBeforeAnyRequest is the one client-side cap that can only be
 // measured after the archive exists: three files of incompressible random data, each under
-// the 1 MiB file cap and the folder under the 32 MiB total, so the preflight walk passes and
+// maxBodyBytes and the folder under maxExtractTotal, so the preflight walk passes and
 // only the built archive is over the cap every PUT body obeys.
-func TestArchiveOverOneMiBRefusesBeforeAnyRequest(t *testing.T) {
+func TestArchiveOverBodyCapRefusesBeforeAnyRequest(t *testing.T) {
+	withClientLimits(t, 1<<20, 4<<20)
 	f := newFake(t, "test-key")
 	if got := archiveTempLeftovers(t); len(got) != 0 {
 		t.Fatalf("temp dir already holds %v before the test", got)
@@ -356,7 +358,7 @@ func TestArchiveOverOneMiBRefusesBeforeAnyRequest(t *testing.T) {
 		t.Fatalf("mkdir fat: %v", err)
 	}
 	for i := range 3 {
-		data := make([]byte, 600<<10) // under the 1 MiB per-file cap, and incompressible
+		data := make([]byte, 600<<10) // under maxBodyBytes, and incompressible
 		if _, err := rand.Read(data); err != nil {
 			t.Fatalf("read random data: %v", err)
 		}
@@ -369,10 +371,10 @@ func TestArchiveOverOneMiBRefusesBeforeAnyRequest(t *testing.T) {
 	if err == nil {
 		t.Fatalf("--archive fat succeeded, want the built archive refused")
 	}
-	if !strings.Contains(err.Error(), "archive is over 1 MiB") {
-		t.Errorf("err = %v, want it to say the archive is over 1 MiB", err)
+	if !strings.Contains(err.Error(), "archive is over 100 MiB") {
+		t.Errorf("err = %v, want it to say the archive is over 100 MiB", err)
 	}
-	if !strings.Contains(stderr, "archive is over 1 MiB") {
+	if !strings.Contains(stderr, "archive is over 100 MiB") {
 		t.Errorf("stderr = %q, want the refusal echoed", stderr)
 	}
 	if stdout != "" {

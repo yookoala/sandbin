@@ -57,7 +57,7 @@ type fakeRecord struct {
 
 type fakeServer struct {
 	apiKey     string
-	bodyLimit  int
+	bodyLimit  int64
 	log        io.Writer // optional sink that notes each arriving request
 	createBody string    // when set, POST /api/bins answers with this instead of the bin JSON
 
@@ -145,7 +145,7 @@ func writeFakeJSON(w http.ResponseWriter, status int, v any) {
 // runs the test in a private working directory.
 func newFake(t *testing.T, apiKey string) *fakeServer {
 	t.Helper()
-	f := &fakeServer{apiKey: apiKey, bodyLimit: 1 << 20, bins: map[string]fakeBin{}, files: map[string]fakeFile{}}
+	f := &fakeServer{apiKey: apiKey, bodyLimit: maxBodyBytes, bins: map[string]fakeBin{}, files: map[string]fakeFile{}}
 	srv := httptest.NewServer(f)
 	t.Cleanup(srv.Close)
 	t.Setenv("SANDBIN_URL", srv.URL)
@@ -159,7 +159,7 @@ func newFake(t *testing.T, apiKey string) *fakeServer {
 // or env, for the precedence and bin-reuse tests that need two servers.
 func newFakeAt(t *testing.T, apiKey string) (*fakeServer, string) {
 	t.Helper()
-	f := &fakeServer{apiKey: apiKey, bodyLimit: 1 << 20, bins: map[string]fakeBin{}, files: map[string]fakeFile{}}
+	f := &fakeServer{apiKey: apiKey, bodyLimit: maxBodyBytes, bins: map[string]fakeBin{}, files: map[string]fakeFile{}}
 	srv := httptest.NewServer(f)
 	t.Cleanup(srv.Close)
 	return f, srv.URL
@@ -552,13 +552,13 @@ func (f *fakeServer) servePut(w http.ResponseWriter, r *http.Request, first, res
 	if !f.binAuthorized(w, r, bin) {
 		return
 	}
-	body, err := io.ReadAll(io.LimitReader(r.Body, int64(f.bodyLimit)+1))
+	body, err := io.ReadAll(io.LimitReader(r.Body, f.bodyLimit+1))
 	if err != nil {
 		http.Error(w, "could not read body", http.StatusBadRequest)
 		return
 	}
-	if len(body) > f.bodyLimit {
-		http.Error(w, "body over 1 MiB", http.StatusRequestEntityTooLarge)
+	if int64(len(body)) > f.bodyLimit {
+		http.Error(w, "body over 100 MiB", http.StatusRequestEntityTooLarge)
 		return
 	}
 	if f.putFail != 0 && f.puts > f.putFailAfter {
@@ -674,7 +674,7 @@ func (f *fakeServer) stored(key string) string {
 
 // setBodyLimit and setLog change the fake from the test goroutine, so the change
 // goes through the lock the handler reads under.
-func (f *fakeServer) setBodyLimit(limit int) {
+func (f *fakeServer) setBodyLimit(limit int64) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.bodyLimit = limit
@@ -1151,6 +1151,7 @@ func TestBlockedAddressReports429WithTheWait(t *testing.T) {
 }
 
 func TestServerSide413NamesTheSizeLimit(t *testing.T) {
+	withClientLimits(t, 1<<20, 4<<20)
 	f := newFake(t, "test-key")
 	f.setBodyLimit(8) // smaller than the client's own cap, so the server gets to answer 413
 	writeWorkDirFile(t, "index.html", strings.Repeat("x", 20))
@@ -1159,8 +1160,8 @@ func TestServerSide413NamesTheSizeLimit(t *testing.T) {
 	if err == nil {
 		t.Fatalf("run against an oversized body succeeded, want a 413")
 	}
-	if !strings.Contains(stderr, "413") || !strings.Contains(stderr, "1 MiB") {
-		t.Errorf("stderr = %q, want 413 and the 1 MiB limit", stderr)
+	if !strings.Contains(stderr, "413") || !strings.Contains(stderr, "100 MiB") {
+		t.Errorf("stderr = %q, want 413 and the 100 MiB limit", stderr)
 	}
 	if f.putsSeen() != 1 {
 		t.Errorf("PUTs = %d, want exactly 1", f.putsSeen())
@@ -1374,16 +1375,56 @@ func TestLengthLimitCountsTheUploadedName(t *testing.T) {
 	}
 }
 
-func TestRefusesALargeFileLocallyWithNoRequest(t *testing.T) {
+func TestDefaultClientLimitsAndTimeout(t *testing.T) {
+	if maxBodyBytes != 100<<20 {
+		t.Errorf("maxBodyBytes = %d, want %d (100 MiB)", maxBodyBytes, 100<<20)
+	}
+	if maxExtractTotal != 512<<20 {
+		t.Errorf("maxExtractTotal = %d, want %d (512 MiB)", maxExtractTotal, 512<<20)
+	}
+
+	c, err := newClient("https://example.com", "test-key", "")
+	if err != nil {
+		t.Fatalf("newClient: %v", err)
+	}
+	if c.http.Timeout != 5*time.Minute {
+		t.Errorf("client HTTP timeout = %v, want %v", c.http.Timeout, 5*time.Minute)
+	}
+
 	f := newFake(t, "test-key")
-	writeWorkDirFile(t, "huge.txt", strings.Repeat("x", 2*maxBodyBytes))
+	payload := strings.Repeat("a", 2<<20)
+	writeWorkDirFile(t, "two-mib.bin", payload)
+
+	if _, stderr, err := runClient(t, nil, "upload", "two-mib.bin"); err != nil {
+		t.Fatalf("upload 2 MiB file: %v; stderr %s", err, stderr)
+	}
+	if len(f.stored("bin0001/two-mib.bin")) != len(payload) {
+		t.Errorf("stored size = %d, want %d", len(f.stored("bin0001/two-mib.bin")), len(payload))
+	}
+}
+
+// withClientLimits temporarily scales the client's local byte caps for the duration of a test
+// so boundary and archive-limit tests stay fast and memory-safe under -race.
+func withClientLimits(t *testing.T, body, extract int64) {
+	t.Helper()
+	oldBody, oldExtract := maxBodyBytes, maxExtractTotal
+	maxBodyBytes, maxExtractTotal = body, extract
+	t.Cleanup(func() {
+		maxBodyBytes, maxExtractTotal = oldBody, oldExtract
+	})
+}
+
+func TestRefusesALargeFileLocallyWithNoRequest(t *testing.T) {
+	withClientLimits(t, 1<<20, 4<<20)
+	f := newFake(t, "test-key")
+	writeWorkDirFile(t, "huge.txt", strings.Repeat("x", int(2*maxBodyBytes)))
 
 	_, stderr, err := runClient(t, nil, "upload", "huge.txt")
 	if err == nil {
-		t.Fatalf("run with a 2 MiB file succeeded, want a local refusal")
+		t.Fatalf("run with an oversized file succeeded, want a local refusal")
 	}
-	if !strings.Contains(stderr, "1 MiB") {
-		t.Errorf("stderr = %q, want it to name the 1 MiB limit", stderr)
+	if !strings.Contains(stderr, "100 MiB") {
+		t.Errorf("stderr = %q, want it to name the 100 MiB limit", stderr)
 	}
 	if f.requestsSeen() != 0 {
 		t.Errorf("requests = %d, want none", f.requestsSeen())
@@ -1391,26 +1432,28 @@ func TestRefusesALargeFileLocallyWithNoRequest(t *testing.T) {
 }
 
 func TestAcceptsAFileAtTheSizeLimit(t *testing.T) {
+	withClientLimits(t, 1<<20, 4<<20)
 	f := newFake(t, "test-key")
-	writeWorkDirFile(t, "exact.txt", strings.Repeat("x", maxBodyBytes))
+	writeWorkDirFile(t, "exact.txt", strings.Repeat("x", int(maxBodyBytes)))
 
 	if _, stderr, err := runClient(t, nil, "upload", "exact.txt"); err != nil {
-		t.Fatalf("run at the 1 MiB limit: %v; stderr %s", err, stderr)
+		t.Fatalf("run at the body limit: %v; stderr %s", err, stderr)
 	}
-	if len(f.stored("bin0001/exact.txt")) != maxBodyBytes {
+	if int64(len(f.stored("bin0001/exact.txt"))) != maxBodyBytes {
 		t.Errorf("stored size = %d, want %d", len(f.stored("bin0001/exact.txt")), maxBodyBytes)
 	}
 }
 
 func TestRefusesOversizedStdinLocallyWithNoRequest(t *testing.T) {
+	withClientLimits(t, 1<<20, 4<<20)
 	f := newFake(t, "test-key")
 
-	_, stderr, err := runClient(t, strings.NewReader(strings.Repeat("x", 2*maxBodyBytes)), "upload", "--name", "stream.txt")
+	_, stderr, err := runClient(t, strings.NewReader(strings.Repeat("x", int(2*maxBodyBytes))), "upload", "--name", "stream.txt")
 	if err == nil {
-		t.Fatalf("run with 2 MiB of stdin succeeded, want a local refusal")
+		t.Fatalf("run with oversized stdin succeeded, want a local refusal")
 	}
-	if !strings.Contains(stderr, "1 MiB") {
-		t.Errorf("stderr = %q, want it to name the 1 MiB limit", stderr)
+	if !strings.Contains(stderr, "100 MiB") {
+		t.Errorf("stderr = %q, want it to name the 100 MiB limit", stderr)
 	}
 	if f.requestsSeen() != 0 {
 		t.Errorf("requests = %d, want none", f.requestsSeen())

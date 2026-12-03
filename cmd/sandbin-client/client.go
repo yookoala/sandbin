@@ -136,7 +136,7 @@ func newClient(base, apiKey, password string) (*client, error) {
 		return nil, fmt.Errorf("url %q must not carry a query or a fragment", base)
 	}
 	u.Path = strings.TrimSuffix(u.Path, "/")
-	return &client{http: &http.Client{Timeout: 30 * time.Second}, base: u, apiKey: apiKey, password: password}, nil
+	return &client{http: &http.Client{Timeout: 5 * time.Minute}, base: u, apiKey: apiKey, password: password}, nil
 }
 
 // note records one request the server answered as an action of the --json report, success or
