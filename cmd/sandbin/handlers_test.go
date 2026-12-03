@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -1490,9 +1491,9 @@ func TestPreviewRawOptOut(t *testing.T) {
 	}
 }
 
-// TestJavaScriptAndCSSContentTypes is the boundary the JS prototype needs: .js and .css
-// come back as themselves so a browser runs and applies them, while unmapped extensions
-// fall back to application/octet-stream when carrying a NUL byte (as
+// TestJavaScriptAndCSSContentTypes verifies that common web assets (.js, .mjs, .css, .json)
+// resolve to their standard MIME types via mime.TypeByExtension (case-insensitively), while
+// unmapped extensions fall back to application/octet-stream when carrying a NUL byte (as
 // TestPostPutGetRoundTrip asserts for blob.dat) or text/plain; charset=utf-8 otherwise.
 func TestJavaScriptAndCSSContentTypes(t *testing.T) {
 	h := newTestServer(t, "test-key")
@@ -1507,8 +1508,8 @@ func TestJavaScriptAndCSSContentTypes(t *testing.T) {
 		{"sub/app.mjs", "export const x = 1\n", "text/javascript; charset=utf-8"},
 		{"style.css", "body { color: red }\n", "text/css; charset=utf-8"},
 		{"App.JS", "an upper case extension is the same file\n", "text/javascript; charset=utf-8"},
-		{"data.json", "{\"x\": 1}\n", "text/plain; charset=utf-8"},
-		{"notes.log", "an unmapped text extension with no NUL byte\n", "text/plain; charset=utf-8"},
+		{"data.json", "{\"x\": 1}\n", "application/json"},
+		{"notes.sandbinunknown", "an unmapped text extension with no NUL byte\n", "text/plain; charset=utf-8"},
 	} {
 		if rec := put(t, h, base+want.path, "test-key", want.body); rec.Code != http.StatusCreated {
 			t.Fatalf("PUT %s = %d, want %d; body %q", want.path, rec.Code, http.StatusCreated, rec.Body.String())
@@ -1524,10 +1525,11 @@ func TestJavaScriptAndCSSContentTypes(t *testing.T) {
 }
 
 // TestImageContentTypes pins the Content-Type headers for SVG and standard raster/vector
-// web image formats: each mapped extension returns its exact image/* MIME type (evaluated
-// case-insensitively and before the NUL-byte fallback, so binary image payloads containing
-// NUL bytes are served as image/* with their bytes untouched), while .svgz and unmapped
-// extensions fall back to application/octet-stream or text/plain; charset=utf-8.
+// web image formats in Go's built-in MIME table: each extension returns its image/* MIME
+// type (evaluated case-insensitively and before the NUL-byte fallback, so binary image
+// payloads containing NUL bytes are served as image/* with their bytes untouched; .apng
+// and .ico accept both IANA and OS MIME table spellings), while unmapped extensions fall
+// back to application/octet-stream or text/plain; charset=utf-8.
 func TestImageContentTypes(t *testing.T) {
 	h := newTestServer(t, "test-key")
 	base := createTestBin(t, h, "test-key")
@@ -1537,30 +1539,28 @@ func TestImageContentTypes(t *testing.T) {
 	for _, want := range []struct {
 		path string
 		body string
-		ct   string
+		cts  []string
 	}{
-		{"logo.svg", svgBody, "image/svg+xml"},
-		{"photo.png", "\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR", "image/png"},
-		{"anim.apng", "\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00acTL", "image/apng"},
-		{"pic.jpg", "\xff\xd8\xff\xe0\x00\x10JFIF\x00", "image/jpeg"},
-		{"pic.jpeg", "\xff\xd8\xff\xe0\x00\x10JFIF\x00", "image/jpeg"},
-		{"pic.jfif", "\xff\xd8\xff\xe0\x00\x10JFIF\x00", "image/jpeg"},
-		{"anim.gif", "GIF89a\x00\x01\x00\x01", "image/gif"},
-		{"hero.webp", "RIFF\x00\x00\x00\x00WEBP", "image/webp"},
-		{"hero.avif", "\x00\x00\x00\x1cftypavif", "image/avif"},
-		{"favicon.ico", "\x00\x00\x01\x00\x01\x00", "image/x-icon"},
-		{"bitmap.bmp", "BM\x00\x00\x00\x00", "image/bmp"},
-		{"scan.tif", "II*\x00\x08\x00\x00\x00", "image/tiff"},
-		{"scan.tiff", "II*\x00\x08\x00\x00\x00", "image/tiff"},
-		{"next.jxl", "\xff\x0a\x00", "image/jxl"},
+		{"logo.svg", svgBody, []string{"image/svg+xml"}},
+		{"photo.png", "\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR", []string{"image/png"}},
+		{"anim.apng", "\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00acTL", []string{"image/apng", "image/vnd.mozilla.apng"}},
+		{"pic.jpg", "\xff\xd8\xff\xe0\x00\x10JFIF\x00", []string{"image/jpeg"}},
+		{"pic.jpeg", "\xff\xd8\xff\xe0\x00\x10JFIF\x00", []string{"image/jpeg"}},
+		{"pic.jfif", "\xff\xd8\xff\xe0\x00\x10JFIF\x00", []string{"image/jpeg"}},
+		{"anim.gif", "GIF89a\x00\x01\x00\x01", []string{"image/gif"}},
+		{"hero.webp", "RIFF\x00\x00\x00\x00WEBP", []string{"image/webp"}},
+		{"hero.avif", "\x00\x00\x00\x1cftypavif", []string{"image/avif"}},
+		{"favicon.ico", "\x00\x00\x01\x00\x01\x00", []string{"image/vnd.microsoft.icon", "image/x-icon"}},
+		{"bitmap.bmp", "BM\x00\x00\x00\x00", []string{"image/bmp"}},
+		{"scan.tif", "II*\x00\x08\x00\x00\x00", []string{"image/tiff"}},
+		{"scan.tiff", "II*\x00\x08\x00\x00\x00", []string{"image/tiff"}},
 		// Case-insensitivity and nested paths.
-		{"assets/LOGO.SVG", svgBody, "image/svg+xml"},
-		{"img/sub/Photo.PNG", "\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR", "image/png"},
-		{"PIC.JPEG", "\xff\xd8\xff\xe0\x00\x10JFIF\x00", "image/jpeg"},
-		// Negative and fallback boundaries.
-		{"compressed.svgz", "\x1f\x8b\x08\x00\x00\x00\x00\x00", "application/octet-stream"},
-		{"blob.dat", "raw\x00bytes", "application/octet-stream"},
-		{"config.yaml", "name: sandbin\n", "text/plain; charset=utf-8"},
+		{"assets/LOGO.SVG", svgBody, []string{"image/svg+xml"}},
+		{"img/sub/Photo.PNG", "\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR", []string{"image/png"}},
+		{"PIC.JPEG", "\xff\xd8\xff\xe0\x00\x10JFIF\x00", []string{"image/jpeg"}},
+		// Portable fallback boundaries.
+		{"blob.dat", "raw\x00bytes", []string{"application/octet-stream"}},
+		{"notes.sandbinunknown", "plain text fallback\n", []string{"text/plain; charset=utf-8"}},
 	} {
 		if rec := put(t, h, base+want.path, "test-key", want.body); rec.Code != http.StatusCreated {
 			t.Fatalf("PUT %s = %d, want %d; body %q", want.path, rec.Code, http.StatusCreated, rec.Body.String())
@@ -1569,11 +1569,56 @@ func TestImageContentTypes(t *testing.T) {
 		if rec.Code != http.StatusOK {
 			t.Fatalf("GET %s = %d, want %d; body %q", want.path, rec.Code, http.StatusOK, rec.Body.String())
 		}
-		if ct := rec.Header().Get("Content-Type"); ct != want.ct {
-			t.Errorf("GET %s Content-Type = %q, want %q", want.path, ct, want.ct)
+		if ct := rec.Header().Get("Content-Type"); !slices.Contains(want.cts, ct) {
+			t.Errorf("GET %s Content-Type = %q, want one of %q", want.path, ct, want.cts)
 		}
 		if got := rec.Body.String(); got != want.body {
 			t.Errorf("GET %s body = %q, want %q", want.path, got, want.body)
+		}
+	}
+}
+
+// TestContentTypeOverridesAndWebTypes pins stdlib mime.TypeByExtension resolution for common
+// web types, sandbin's explicit .md and .ansi ?raw=1 overrides, and the NUL-byte fallback
+// for extensionless and unmapped paths.
+func TestContentTypeOverridesAndWebTypes(t *testing.T) {
+	h := newTestServer(t, "test-key")
+	base := createTestBin(t, h, "test-key")
+
+	for _, want := range []struct {
+		path  string
+		query string
+		body  string
+		ct    string
+	}{
+		// Common web types resolved via stdlib mime.TypeByExtension.
+		{"data.json", "", "{\"ok\":true}\n", "application/json"},
+		{"module.wasm", "", "\x00asm\x01\x00\x00\x00", "application/wasm"},
+		{"doc.pdf", "", "%PDF-1.7\n\x00%%EOF\n", "application/pdf"},
+		// Extensionless files fall back based on NUL bytes.
+		{"README", "", "plain extensionless readme\n", "text/plain; charset=utf-8"},
+		{"BIN", "", "\x7fELF\x00binary", "application/octet-stream"},
+		// Truly unmapped extensions fall back based on NUL bytes.
+		{"notes.sandbinunknown", "", "plain text with unknown ext\n", "text/plain; charset=utf-8"},
+		{"raw.sandbinunknown", "", "raw\x00binary with unknown ext", "application/octet-stream"},
+		// Sandbin overrides: .md ?raw=1 always stays text/plain; .ansi ?raw=1 uses the NUL-byte fallback.
+		{"notes.md", "?raw=1", "# Heading\n", "text/plain; charset=utf-8"},
+		{"text.ansi", "?raw=1", "\x1b[32mok\x1b[0m\n", "text/plain; charset=utf-8"},
+		{"bin.ansi", "?raw=1", "\x1b[32mok\x00\x1b[0m", "application/octet-stream"},
+	} {
+		if rec := put(t, h, base+want.path, "test-key", want.body); rec.Code != http.StatusCreated {
+			t.Fatalf("PUT %s = %d, want %d; body %q", want.path, rec.Code, http.StatusCreated, rec.Body.String())
+		}
+		target := want.path + want.query
+		rec := get(t, h, base+target)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s = %d, want %d; body %q", target, rec.Code, http.StatusOK, rec.Body.String())
+		}
+		if ct := rec.Header().Get("Content-Type"); ct != want.ct {
+			t.Errorf("GET %s Content-Type = %q, want %q", target, ct, want.ct)
+		}
+		if got := rec.Body.String(); got != want.body {
+			t.Errorf("GET %s body = %q, want %q", target, got, want.body)
 		}
 	}
 }
