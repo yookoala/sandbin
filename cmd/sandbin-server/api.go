@@ -585,11 +585,10 @@ func (s *server) apiInspectBin(w http.ResponseWriter, r *http.Request) {
 
 // apiPatchBin merges a JSON body into a bin's row: a given field is set — null and "" clear
 // theirs, a password is stored as a bcrypt hash — and an absent one leaves what the bin holds,
-// which is what UpdateBinMeta's COALESCE reads from a NULL argument. The order is pinned: the
-// wrapper's key, body validation, bin lookup, and only then the bin's own password gate, so a
-// protected bin is changed only by a request that carries its current password, and a refused
-// request changes nothing. {} is a no-op answering the current row; no body at all is refused
-// as unreadable, unlike create's pinned empty request.
+// which is what UpdateBinMeta's COALESCE reads from a NULL argument. It is gated by X-API-Key
+// (via withAPIKey) and does not require the bin's existing password. {} is a no-op answering
+// the current row; no body at all is refused as unreadable, unlike create's pinned empty
+// request.
 func (s *server) apiPatchBin(w http.ResponseWriter, r *http.Request) {
 	hash := r.PathValue("hash")
 
@@ -628,11 +627,6 @@ func (s *server) apiPatchBin(w http.ResponseWriter, r *http.Request) {
 	}
 	if !found {
 		s.writeAPIError(w, http.StatusNotFound, "bin not found")
-		return
-	}
-	// Clearing or rotating a protected bin's password goes through the same gate as every
-	// other change to it: the current password first, and a 401 that charges nothing.
-	if !s.binAuthorized(w, r, bin, true) {
 		return
 	}
 
@@ -693,15 +687,14 @@ func (s *server) apiPatchBin(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// apiDeleteBin removes a bin and every file in it. The order is pinned: the wrapper's key, bin
-// lookup, and only then the bin's own password gate, so a protected bin goes only to a request
-// carrying its current password — and a 401 charges nothing while the bin survives. The body is
-// not read at all: a DELETE has nothing to say. The answer is 200 with {"status":"ok"}: the
-// retired 204 traded its emptiness for the one success shape every JSON answer carries.
+// apiDeleteBin removes a bin and every file in it. It is gated by X-API-Key (via withAPIKey)
+// and does not require the bin's existing password. The body is not read at all: a DELETE has
+// nothing to say. The answer is 200 with {"status":"ok"}: the retired 204 traded its emptiness
+// for the one success shape every JSON answer carries.
 func (s *server) apiDeleteBin(w http.ResponseWriter, r *http.Request) {
 	hash := r.PathValue("hash")
 
-	bin, found, err := s.store.GetBin(hash)
+	_, found, err := s.store.GetBin(hash)
 	if err != nil {
 		log.Printf("get bin %q: %v", hash, err)
 		s.writeAPIError(w, http.StatusNotFound, "bin not found")
@@ -709,9 +702,6 @@ func (s *server) apiDeleteBin(w http.ResponseWriter, r *http.Request) {
 	}
 	if !found {
 		s.writeAPIError(w, http.StatusNotFound, "bin not found")
-		return
-	}
-	if !s.binAuthorized(w, r, bin, true) {
 		return
 	}
 

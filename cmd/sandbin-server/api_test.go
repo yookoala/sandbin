@@ -854,29 +854,24 @@ func TestAPIPatchPassword(t *testing.T) {
 		t.Errorf("GET /api/bins/%s with the new password = %d, want %d", hash, rec.Code, http.StatusOK)
 	}
 
-	// A rotation attempt without the current password — no Basic or the wrong one — is a
-	// 401 that leaves the row alone and charges nothing.
-	for _, attempt := range []struct{ user, password, why string }{
-		{"", "", "no Basic"},
-		{hash, "sesame", "the superseded password"},
-	} {
-		rec := patchBinsJSON(t, s, addr, apiPath, "test-key", `{"password":"attacker"}`, attempt.user, attempt.password)
-		if rec.Code != http.StatusUnauthorized {
-			t.Fatalf("rotate with %s = %d, want %d; body %q", attempt.why, rec.Code, http.StatusUnauthorized, rec.Body.String())
-		}
-		if got := rec.Body.String(); got != apiEnvelope(401, "bin password required") {
-			t.Errorf("401 body = %q, want the bin password required envelope", got)
-		}
-		if _, ok := ipBlockRow(t, s.store, "198.51.100.81"); ok {
-			t.Fatalf("rotate with %s charged 198.51.100.81, want no row in ip_blocks", attempt.why)
-		}
-		stored, _, err := s.store.GetBin(hash)
-		if err != nil {
-			t.Fatalf("GetBin after %s: %v", attempt.why, err)
-		}
-		if err := bcrypt.CompareHashAndPassword([]byte(stored.PasswordHash), []byte("attacker")); err == nil {
-			t.Errorf("the row took the attacker password through %s, want the row unchanged", attempt.why)
-		}
+	// Rotation succeeds with X-API-Key alone (no Basic Auth required).
+	rec = patchBinsJSON(t, s, addr, apiPath, "test-key", `{"password":"rotated-pass"}`, "", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("rotate without Basic = %d, want %d; body %q", rec.Code, http.StatusOK, rec.Body.String())
+	}
+	if got := rec.Body.String(); strings.Contains(got, "rotated-pass") {
+		t.Errorf("body %q carries a password, want none in any body", got)
+	}
+	stored, _, err = s.store.GetBin(hash)
+	if err != nil {
+		t.Fatalf("GetBin after rotate without Basic: %v", err)
+	}
+	if err := bcrypt.CompareHashAndPassword([]byte(stored.PasswordHash), []byte("rotated-pass")); err != nil {
+		t.Fatalf("the stored hash does not match rotated-pass: %v", err)
+	}
+	// Restore "new-pass" for the remaining assertions below.
+	if rec := patchBinsJSON(t, s, addr, apiPath, "test-key", `{"password":"new-pass"}`, "", ""); rec.Code != http.StatusOK {
+		t.Fatalf("restore new-pass = %d, want %d; body %q", rec.Code, http.StatusOK, rec.Body.String())
 	}
 
 	// A candidate longer than bcrypt can hold is a 400 — and it is one before the bin's
@@ -1147,58 +1142,33 @@ func TestAPIDeleteBinAnswersOKBody(t *testing.T) {
 }
 
 // TestAPIDeleteBinProtected is DELETE's bin-password gate: a protected bin goes only to a
-// request carrying its current password. No Basic and wrong Basic both answer 401 with the
-// challenge, the bin survives each one intact, and no 401 charges the address — the API-key
-// lockout is not this gate. The right Basic deletes it with 200 and {"status":"ok"}.
+// TestAPIDeleteBinProtected verifies DELETE /api/bins/{hash} on a password-protected bin
+// succeeds with a valid X-API-Key without requiring the bin password via Basic Auth.
 func TestAPIDeleteBinProtected(t *testing.T) {
 	s := newTestServer(t, "test-key")
 	base := createTestBinWithPassword(t, s, "sesame")
 	hash := strings.Trim(base, "/")
 	const addr = "198.51.100.85:1234"
 
-	rec := deleteBinFrom(t, s, addr, "/api/bins/"+hash, "test-key", "", "")
-	if rec.Code != http.StatusUnauthorized {
-		t.Fatalf("DELETE a protected bin without Basic = %d, want %d; body %q", rec.Code, http.StatusUnauthorized, rec.Body.String())
-	}
-	if got := rec.Body.String(); got != apiEnvelope(401, "bin password required") {
-		t.Errorf("401 body = %q, want the bin password required envelope", got)
-	}
-	if www := rec.Header().Get("WWW-Authenticate"); !strings.HasPrefix(www, "Basic") {
-		t.Errorf("WWW-Authenticate = %q, want a Basic challenge", www)
+	// Wrong API key is refused 403 even without Basic.
+	rec := deleteBinFrom(t, s, addr, "/api/bins/"+hash, "wrong-key", "", "")
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("DELETE a protected bin with wrong API key = %d, want %d; body %q", rec.Code, http.StatusForbidden, rec.Body.String())
 	}
 	if _, found, err := s.store.GetBin(hash); err != nil || !found {
-		t.Fatalf("the bin after the no-Basic 401: found=%v err=%v, want it intact", found, err)
+		t.Fatalf("the bin after the 403: found=%v err=%v, want it intact", found, err)
 	}
 
-	rec = deleteBinFrom(t, s, addr, "/api/bins/"+hash, "test-key", hash, "wrong")
-	if rec.Code != http.StatusUnauthorized {
-		t.Fatalf("DELETE with the wrong Basic = %d, want %d; body %q", rec.Code, http.StatusUnauthorized, rec.Body.String())
-	}
-	if got := rec.Body.String(); got != apiEnvelope(401, "bin password required") {
-		t.Errorf("wrong-Basic 401 body = %q, want the bin password required envelope", got)
-	}
-	if _, found, err := s.store.GetBin(hash); err != nil || !found {
-		t.Fatalf("the bin after the wrong-Basic 401: found=%v err=%v, want it intact", found, err)
-	}
-
-	// Neither 401 touched the stored state: the key was right, and a bin-password 401
-	// records no failure.
-	if failures, ok := ipBlockRow(t, s.store, "198.51.100.85"); ok || failures != 0 {
-		t.Errorf("the 401s charged the address = failures %d, row present=%v; want 0 failures, no row", failures, ok)
-	}
-
-	rec = deleteBinFrom(t, s, addr, "/api/bins/"+hash, "test-key", hash, "sesame")
+	// Valid API key (from another address) deletes the protected bin without requiring Basic Auth.
+	rec = deleteBinFrom(t, s, "198.51.100.86:1234", "/api/bins/"+hash, "test-key", "", "")
 	if rec.Code != http.StatusOK {
-		t.Fatalf("DELETE with the right Basic = %d, want %d; body %q", rec.Code, http.StatusOK, rec.Body.String())
+		t.Fatalf("DELETE a protected bin without Basic = %d, want %d; body %q", rec.Code, http.StatusOK, rec.Body.String())
 	}
 	if got := rec.Body.String(); got != "{\"status\":\"ok\"}\n" {
 		t.Errorf("200 body = %q, want {\"status\":\"ok\"} with its trailing newline", got)
 	}
 	if _, found, err := s.store.GetBin(hash); err != nil || found {
 		t.Errorf("the bin after its delete: found=%v err=%v, want it gone", found, err)
-	}
-	if failures, ok := ipBlockRow(t, s.store, "198.51.100.85"); ok || failures != 0 {
-		t.Errorf("the protected DELETEs charged the address = failures %d, row present=%v; want 0 failures, no row", failures, ok)
 	}
 }
 
@@ -1949,9 +1919,9 @@ func TestProtectedBinAPI401IsEnvelope(t *testing.T) {
 	base := createTestBinWithPassword(t, s, "sesame")
 	hash := strings.Trim(base, "/")
 
-	rec := patchBinsJSON(t, s, "198.51.100.78:1234", "/api/bins/"+hash, "test-key", `{"title":"x"}`, "", "")
+	rec := getBasicFrom(t, s, "198.51.100.78:1234", "/api/bins/"+hash, "", "")
 	if rec.Code != http.StatusUnauthorized {
-		t.Fatalf("PATCH the protected bin without Basic = %d, want %d; body %q", rec.Code, http.StatusUnauthorized, rec.Body.String())
+		t.Fatalf("GET the protected bin without Basic = %d, want %d; body %q", rec.Code, http.StatusUnauthorized, rec.Body.String())
 	}
 	want := "{\"status\":\"error\",\"code\":401,\"message\":\"bin password required\"}\n"
 	if got := rec.Body.String(); got != want {

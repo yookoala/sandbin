@@ -1095,8 +1095,8 @@ func TestMethodNotAllowed(t *testing.T) {
 	h := newTestServer(t, "test-key")
 	base := createTestBin(t, h, "test-key")
 
-	// DELETE is a bin verb now, so the refusals here belong to the methods that never were.
-	for _, method := range []string{http.MethodPost, http.MethodHead, http.MethodOptions} {
+	// DELETE and HEAD are bin verbs now, so the refusals here belong to the methods that never were.
+	for _, method := range []string{http.MethodPost, http.MethodOptions} {
 		req := httptest.NewRequest(method, base+"page.html", nil)
 		req.Header.Set("X-API-Key", "test-key")
 		rec := httptest.NewRecorder()
@@ -2366,8 +2366,8 @@ func TestPatchWrongKeyChargesTheAddress(t *testing.T) {
 	}
 }
 
-// TestPatchProtectedBinChargesNothing is the PUT rule extended to PATCH: a wrong bin password
-// is a 401 that does not touch the block table.
+// TestPatchProtectedBinChargesNothing verifies PATCH /api/bins/{hash} on a protected bin
+// works with X-API-Key alone and does not touch the IP block table.
 func TestPatchProtectedBinChargesNothing(t *testing.T) {
 	s := newTestServer(t, "test-key")
 	base := createTestBinWithPassword(t, s, "sesame")
@@ -2375,22 +2375,8 @@ func TestPatchProtectedBinChargesNothing(t *testing.T) {
 	const addr = "198.51.100.13:1234"
 
 	rec := patchBinsJSON(t, s, addr, "/api/bins/"+hash, "test-key", `{"title":"quiet title"}`, "", "")
-	if rec.Code != http.StatusUnauthorized {
-		t.Fatalf("PATCH without the bin password = %d, want %d; body %q", rec.Code, http.StatusUnauthorized, rec.Body.String())
-	}
-	if www := rec.Header().Get("WWW-Authenticate"); !strings.HasPrefix(www, "Basic") {
-		t.Errorf("WWW-Authenticate = %q, want a Basic challenge", www)
-	}
-	if _, ok := ipBlockRow(t, s.store, "198.51.100.13"); ok {
-		t.Errorf("a wrong bin password charged 198.51.100.13, want no row in ip_blocks")
-	}
-	if title, _ := storedMeta(t, s, base); title != "" {
-		t.Errorf("stored title after the 401 = %q, want the bin unchanged", title)
-	}
-
-	rec = patchBinsJSON(t, s, addr, "/api/bins/"+hash, "test-key", `{"title":"quiet title"}`, hash, "sesame")
 	if rec.Code != http.StatusOK {
-		t.Fatalf("PATCH with the bin password = %d, want %d; body %q", rec.Code, http.StatusOK, rec.Body.String())
+		t.Fatalf("PATCH without the bin password = %d, want %d; body %q", rec.Code, http.StatusOK, rec.Body.String())
 	}
 	answer := readBinAnswer(t, rec)
 	if answer.Title != "quiet title" || answer.Description != "" {
@@ -2398,6 +2384,71 @@ func TestPatchProtectedBinChargesNothing(t *testing.T) {
 	}
 	if _, ok := ipBlockRow(t, s.store, "198.51.100.13"); ok {
 		t.Errorf("the working PATCH charged 198.51.100.13, want no row in ip_blocks")
+	}
+}
+
+func TestHeadFile(t *testing.T) {
+	s := newTestServer(t, "test-key")
+	base := createTestBin(t, s, "test-key")
+
+	put(t, s, base+"hello.txt", "test-key", "hello world")
+	put(t, s, base+"notes.md", "test-key", "# Title\n")
+	put(t, s, base+"blob.bin", "test-key", "a\x00b")
+
+	for _, tc := range []struct {
+		path   string
+		wantCT string
+		wantCL string
+	}{
+		{"hello.txt", "text/plain; charset=utf-8", "11"},
+		{"notes.md?raw=1", "text/plain; charset=utf-8", "8"},
+		{"blob.bin", "application/octet-stream", "3"},
+	} {
+		req := httptest.NewRequest(http.MethodHead, base+tc.path, nil)
+		rec := httptest.NewRecorder()
+		s.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("HEAD %s = %d, want 200", tc.path, rec.Code)
+		}
+		if ct := rec.Header().Get("Content-Type"); ct != tc.wantCT {
+			t.Errorf("HEAD %s Content-Type = %q, want %q", tc.path, ct, tc.wantCT)
+		}
+		if cl := rec.Header().Get("Content-Length"); cl != tc.wantCL {
+			t.Errorf("HEAD %s Content-Length = %q, want %q", tc.path, cl, tc.wantCL)
+		}
+		if rec.Body.Len() != 0 {
+			t.Errorf("HEAD %s body = %q, want empty", tc.path, rec.Body.String())
+		}
+	}
+
+	// HEAD on rendered .md preview matches GET's Content-Type and Content-Length without body.
+	getReq := httptest.NewRequest(http.MethodGet, base+"notes.md", nil)
+	getRec := httptest.NewRecorder()
+	s.ServeHTTP(getRec, getReq)
+	headReq := httptest.NewRequest(http.MethodHead, base+"notes.md", nil)
+	headRec := httptest.NewRecorder()
+	s.ServeHTTP(headRec, headReq)
+	if headRec.Code != http.StatusOK {
+		t.Fatalf("HEAD notes.md = %d, want 200", headRec.Code)
+	}
+	if headRec.Header().Get("Content-Type") != "text/html; charset=utf-8" {
+		t.Errorf("HEAD notes.md Content-Type = %q, want text/html; charset=utf-8", headRec.Header().Get("Content-Type"))
+	}
+	if headRec.Header().Get("Content-Length") != strconv.Itoa(getRec.Body.Len()) {
+		t.Errorf("HEAD notes.md Content-Length = %q, want %d", headRec.Header().Get("Content-Length"), getRec.Body.Len())
+	}
+	if headRec.Body.Len() != 0 {
+		t.Errorf("HEAD notes.md body = %q, want empty", headRec.Body.String())
+	}
+
+	// HEAD on protected bin without Basic Auth returns 401.
+	protBase := createTestBinWithPassword(t, s, "sesame")
+	put(t, s, protBase+"secret.txt", "test-key", "top secret")
+	protReq := httptest.NewRequest(http.MethodHead, protBase+"secret.txt", nil)
+	protRec := httptest.NewRecorder()
+	s.ServeHTTP(protRec, protReq)
+	if protRec.Code != http.StatusUnauthorized {
+		t.Errorf("HEAD protected without Basic = %d, want 401", protRec.Code)
 	}
 }
 

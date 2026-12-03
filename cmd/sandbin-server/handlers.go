@@ -267,12 +267,12 @@ func (s *server) writeNotFoundForSegment(w http.ResponseWriter, r *http.Request,
 	s.writePageNotFound(w, r)
 }
 
-// binRoutes serves GET, PUT and DELETE under one bin hash. PATCH retired here when the bin
+// binRoutes serves GET, HEAD, PUT and DELETE under one bin hash. PATCH retired here when the bin
 // metadata endpoint moved to PATCH /api/bins/{hash}: a PATCH on a bin path is now the plain
 // 405 every other unnamed method gets.
 func (s *server) binRoutes(w http.ResponseWriter, r *http.Request, hash, sub string) {
 	switch r.Method {
-	case http.MethodGet:
+	case http.MethodGet, http.MethodHead:
 		s.getFile(w, r, hash, sub)
 	case http.MethodPut:
 		s.putFile(w, r, hash, sub)
@@ -317,9 +317,10 @@ func (s *server) requireKey(w http.ResponseWriter, r *http.Request) bool {
 // ?raw=true); an unslashed path that misses an exact file but matches a stored
 // {dir}/index.html redirects 301 to the slashed canonical URL (after bin authorization); any
 // other miss under a bin holding a root 404.html serves that page at 404, and anything else
-// is the pretty bin-content-not-found page. Only GET reaches it: HEAD and every other method
-// on a bin path are the plain 405 binRoutes answers.
+// is the pretty bin-content-not-found page. Both GET and HEAD reach it: HEAD sets the same
+// headers (including Content-Type and Content-Length) without writing the response body.
 func (s *server) getFile(w http.ResponseWriter, r *http.Request, hash, sub string) {
+	isHead := r.Method == http.MethodHead
 	trailingSlash := false
 	if sub != "" {
 		candidate := sub
@@ -362,8 +363,7 @@ func (s *server) getFile(w http.ResponseWriter, r *http.Request, hash, sub strin
 		}
 		if ok {
 			// shortcut: a stored index.html is served raw, so its author owns that page.
-			w.Header().Set("Content-Type", "text/html; charset=utf-8")
-			w.Write(content)
+			writeHeadOrBody(w, isHead, "text/html; charset=utf-8", content)
 			return
 		}
 		files, err := s.store.ListFiles(hash)
@@ -372,7 +372,7 @@ func (s *server) getFile(w http.ResponseWriter, r *http.Request, hash, sub strin
 			http.Error(w, "could not list bin", http.StatusInternalServerError)
 			return
 		}
-		renderListing(w, bin, files)
+		renderListing(w, isHead, bin, files)
 		return
 	}
 
@@ -388,8 +388,7 @@ func (s *server) getFile(w http.ResponseWriter, r *http.Request, hash, sub strin
 			s.serveBinNotFound(w, r, hash)
 			return
 		}
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Write(content)
+		writeHeadOrBody(w, isHead, "text/html; charset=utf-8", content)
 		return
 	}
 
@@ -430,9 +429,8 @@ func (s *server) getFile(w http.ResponseWriter, r *http.Request, hash, sub strin
 			// The stored bytes with an attachment disposition: a NUL-byte .ansi takes
 			// contentType's octet-stream branch like every other NUL-carrying file does,
 			// which is the special-casing kept.
-			w.Header().Set("Content-Type", contentType(sub, content))
 			w.Header().Set("Content-Disposition", "attachment; filename*=UTF-8''"+url.PathEscape(name))
-			w.Write(content)
+			writeHeadOrBody(w, isHead, contentType(sub, content), content)
 			return
 		}
 		bodyHTML := ""
@@ -447,12 +445,20 @@ func (s *server) getFile(w http.ResponseWriter, r *http.Request, hash, sub strin
 			bodyHTML = "<div class=\"preview-bar\"><a class=\"copy\" href=\"?raw=1\" download>Download</a></div>\n" +
 				"<div class=\"preview-rendered\">\n" + ansiToHTML(string(content)) + "</div>\n"
 		}
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		io.WriteString(w, docShell(name, bodyHTML, ""))
+		rendered := docShell(name, bodyHTML, "")
+		writeHeadOrBody(w, isHead, "text/html; charset=utf-8", []byte(rendered))
 		return
 	}
-	w.Header().Set("Content-Type", contentType(sub, content))
-	w.Write(content)
+	writeHeadOrBody(w, isHead, contentType(sub, content), content)
+}
+
+func writeHeadOrBody(w http.ResponseWriter, isHead bool, ct string, body []byte) {
+	w.Header().Set("Content-Type", ct)
+	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+	if isHead {
+		return
+	}
+	w.Write(body)
 }
 
 // serveBinNotFound answers an unmatched GET under an existing bin: a bin whose files include a
@@ -468,8 +474,11 @@ func (s *server) serveBinNotFound(w http.ResponseWriter, r *http.Request, hash s
 	}
 	if have {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Content-Length", strconv.Itoa(len(fallback)))
 		w.WriteHeader(http.StatusNotFound)
-		w.Write(fallback)
+		if r.Method != http.MethodHead {
+			w.Write(fallback)
+		}
 		return
 	}
 	s.writeBinContentNotFound(w, r, hash)
@@ -816,7 +825,7 @@ func (s *server) frontBase(r *http.Request) string {
 // index.html. Its shape is the old one: doctype, charset, the bin path as title and heading,
 // then the files. A bin that says what it holds gains one styled paragraph above the list,
 // and a bin with nothing to say is written byte for byte as it always was.
-func renderListing(w http.ResponseWriter, bin Bin, files []FileEntry) {
+func renderListing(w http.ResponseWriter, isHead bool, bin Bin, files []FileEntry) {
 	b := new(strings.Builder)
 	b.WriteString("<!doctype html>\n<meta charset=\"utf-8\">\n")
 	b.WriteString("<title>/" + bin.Hash + "/</title>\n")
@@ -836,8 +845,7 @@ func renderListing(w http.ResponseWriter, bin Bin, files []FileEntry) {
 		b.WriteString("</ul>\n")
 	}
 
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	io.WriteString(w, b.String())
+	writeHeadOrBody(w, isHead, "text/html; charset=utf-8", []byte(b.String()))
 }
 
 // listingMetaLine renders the title and description as the one line of already-escaped HTML a
