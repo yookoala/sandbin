@@ -67,7 +67,8 @@ path is a `400` — the plain text on a `GET`, the JSON envelope on a `PUT` or `
 
 **Status codes.** `200` and `201` answer success (`201` when something new was created,
 and every success under `/api` now carries a body — the emptiest ones just
-`{"status":"ok"}`); `301` is the bin-base redirect; `400` a
+`{"status":"ok"}`); `301` is the trailing-slash redirect on a bin base or a subfolder holding
+`index.html`; `400` a
 rejected path or metadata value; `401` a missing or wrong bin password; `403` a bad API key;
 `404` an unknown bin or path; `405` a method the route does not answer; `413` an oversized
 body; `429` an address blocked for bad API keys. `HEAD` is a `405` everywhere except
@@ -495,6 +496,18 @@ curl {{ .Instance.URL }}/abc1234/build.ansi
 ```
 
 It answers `200` `text/html` with the ANSI rendered in the same shell.
+
+**Subfolder `index.html` (GitHub Pages style).** A subfolder holding `{dir}/index.html` is
+servable at `GET /{hash}/{dir}/`, which serves `{dir}/index.html` raw (`200`,
+`text/html; charset=utf-8`) and never serves a plain file named `{dir}`. An unslashed
+`GET /{hash}/{dir}` serves an exact file `{dir}` when one exists; otherwise, if
+`{dir}/index.html` exists, it answers `301` to `/{hash}/{dir}/` (preserving any query string
+and percent-encoding) so relative links resolve under `{dir}/`. A subfolder without an
+`index.html` — even one holding other files — falls through to the bin's `404` handling below
+rather than redirecting or listing its files. On a protected bin, Basic Auth (`401`) runs
+before any subfolder lookup or `301` redirect so folder existence does not leak. Malformed
+slash shapes (`/{hash}//`, `/{hash}/./`, `/{hash}/a//`, `/{hash}/a/./`, `/{hash}/a/../`,
+`/{hash}/../`) remain `400`.
 
 A bin whose files include a `404.html` answers every `GET` of an unmatched path under it with
 that file and a `404` status, which lets a single-page app serve its own error page from the
