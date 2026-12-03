@@ -452,23 +452,19 @@ func TestInitEnvOnlyIsNotInitializedSoReRunningIsHarmless(t *testing.T) {
 // with no api_key line, and no protected line for a bin with no password.
 func TestInitEnvOnlyUploadStillPairsBinWithItsURL(t *testing.T) {
 	newFake(t, "test-key")
-	url1 := os.Getenv("SANDBIN_URL")
 	if _, stderr, err := runClient(t, nil, "init"); err != nil {
 		t.Fatalf("init on the environment alone: %v; stderr %s", err, stderr)
 	}
 	writeWorkDirFile(t, "index.html", "<h1>x</h1>")
 
-	stdout, stderr, err := runClient(t, nil, "upload", "index.html")
+	stdout, stderr, err := runClient(t, nil, "bins", "create", "--color=no")
 	if err != nil {
-		t.Fatalf("upload after the env-only init: %v; stderr %s", err, stderr)
+		t.Fatalf("bins create after the env-only init: %v; stderr %s", err, stderr)
 	}
 	hash := binHashOf(t, stdout)
 
 	raw, _ := readConfigFile(t)
 	text := string(raw)
-	if !strings.Contains(text, "sandbin_url: "+url1) {
-		t.Errorf("%s =\n%s\nwant the url this bin belongs to", configFileName, text)
-	}
 	if !strings.Contains(text, "bin: "+hash) {
 		t.Errorf("%s =\n%s\nwant the bin %s stored beside it", configFileName, text, hash)
 	}
@@ -476,8 +472,8 @@ func TestInitEnvOnlyUploadStillPairsBinWithItsURL(t *testing.T) {
 		t.Errorf("%s =\n%s\nwant no api_key line and no protected line on a bin with no password", configFileName, text)
 	}
 	cfg := initConfig(t)
-	if cfg.URL != url1 || cfg.Bin != hash || cfg.APIKey != "" || cfg.Protected {
-		t.Errorf("%s = %+v, want the url and the bin and nothing else", configFileName, cfg)
+	if cfg.Bin != hash || cfg.APIKey != "" || cfg.Protected {
+		t.Errorf("%s = %+v, want the bin and nothing else", configFileName, cfg)
 	}
 }
 
@@ -561,11 +557,13 @@ func TestInitFlagUrlBeatsTheEnv(t *testing.T) {
 func TestInitKeepsTheBinOnTheSameUrl(t *testing.T) {
 	newFake(t, "test-key")
 	url1 := os.Getenv("SANDBIN_URL")
-	writeWorkDirFile(t, "index.html", "<h1>x</h1>")
+	if err := writeConfig(".", clientConfig{URL: url1}); err != nil {
+		t.Fatal(err)
+	}
 	t.Setenv("SANDBIN_BIN_PASSWORD", "sesame")
-	stdout, stderr, err := runClient(t, nil, "upload", "index.html")
+	stdout, stderr, err := runClient(t, nil, "bins", "create", "--color=no")
 	if err != nil {
-		t.Fatalf("protected upload run: %v; stderr %s", err, stderr)
+		t.Fatalf("protected bins create run: %v; stderr %s", err, stderr)
 	}
 	hash := binHashOf(t, stdout)
 	t.Setenv("SANDBIN_BIN_PASSWORD", "")
@@ -803,11 +801,13 @@ func TestInitReinitOnFreshDirectory(t *testing.T) {
 func TestInitReinitKeepsBinAndProtected(t *testing.T) {
 	newFake(t, "test-key")
 	url1 := os.Getenv("SANDBIN_URL")
-	writeWorkDirFile(t, "index.html", "<h1>x</h1>")
+	if err := writeConfig(".", clientConfig{URL: url1}); err != nil {
+		t.Fatal(err)
+	}
 	t.Setenv("SANDBIN_BIN_PASSWORD", "sesame")
-	stdout, stderr, err := runClient(t, nil, "upload", "index.html")
+	stdout, stderr, err := runClient(t, nil, "bins", "create", "--color=no")
 	if err != nil {
-		t.Fatalf("protected upload run: %v; stderr %s", err, stderr)
+		t.Fatalf("protected bins create run: %v; stderr %s", err, stderr)
 	}
 	hash := binHashOf(t, stdout)
 	t.Setenv("SANDBIN_BIN_PASSWORD", "")

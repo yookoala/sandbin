@@ -1,43 +1,38 @@
-// Command sandbin uploads files to a sandbin bin so an agent can hand a human
-// plain-text preview URLs. See README.md.
+// Command sandbin is the CLI client for publishing HTML, markdown, ANSI and binary
+// previews to a sandbin server.
 package main
 
 import (
-	"archive/tar"
 	"bufio"
 	"bytes"
-	"compress/gzip"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"net/http"
 	"os"
 	"path"
 	"path/filepath"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/urfave/cli/v2"
 	"github.com/yookoala/sandbin/internal/version"
 )
 
 const (
-	defaultURL  = "http://localhost:8080"
-	maxPathLen  = 256
-	maxPathSegs = 16
-	// The same caps the server puts on the two metadata headers.
+	defaultURL          = "http://127.0.0.1:8080"
+	maxPathLen          = 512
+	maxPathSegs         = 16
 	maxTitleBytes       = 200
 	maxDescriptionBytes = 2000
-	// The same entry count cap the server puts on an extracted archive.
-	maxArchiveEntries = 1000
+	maxPasswordBytes    = 72
 )
 
-// The same body and archive-extraction byte caps the server enforces. Kept as
-// vars so boundary tests can scale them down without allocating 100–512 MiB.
 var (
-	maxBodyBytes    int64 = 100 << 20 // 100 MiB per PUT body
-	maxExtractTotal int64 = 512 << 20 // 512 MiB total unpacked per archive
+	maxBodyBytes      int64 = 100 << 20 // 100 MiB per PUT
+	maxArchiveEntries int64 = 1000
+	maxExtractTotal   int64 = 512 << 20 // 512 MiB unpacked
 )
 
 func main() {
@@ -46,96 +41,89 @@ func main() {
 	}
 }
 
-// run is the whole client, so main is only the exit code and a test can hand it
-// args, a stdin and writers. Failures are reported by the verbs and never on stdout.
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
-	return newClientApp(stdin, stdout, stderr).Run(append([]string{"sandbin"}, reorderDeleteFlags(args)...))
+	return newClientApp(stdin, stdout, stderr).Run(append([]string{"sandbin"}, reorderClientArgs(args)...))
 }
 
-// deleteValueFlags are the value-carrying flags delete defines; they are what may also
-// be spelled after delete's file arguments.
-var deleteValueFlags = map[string]bool{
-	"url": true, "api-key": true, "bin": true,
-	"title": true, "description": true, "folder": true,
-}
-
-// reorderDeleteFlags moves delete's flag tokens (and the values they carry) ahead of its
-// file arguments: urfave stops flag parsing at the first positional argument, yet
-// `delete <path> --folder <folder>` is the spelling a user reaches for first and must
-// come out request-for-request like the flags-first spelling. An unknown --token moves
-// to the flag side too, so misuse there stays a usage error instead of becoming a path
-// to delete. Names after a standalone -- stay names where they were, and single-dash
-// tokens are names (a dash-leading name goes after --), so they are left alone.
-func reorderDeleteFlags(args []string) []string {
-	if len(args) == 0 || args[0] != "delete" {
-		return args
-	}
-	rest := args[1:]
-	cut := -1
-	for i, a := range rest {
-		if a == "--" {
-			cut = i
-			break
+// reorderClientArgs moves known flags ahead of positional arguments for subcommands
+// like `bin delete dir -r` or `bin upload file.txt --path sub`, because Go's flag
+// package stops parsing flags at the first non-flag argument.
+func reorderClientArgs(args []string) []string {
+	prefixLen := 0
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		prefixLen = 1
+		if (args[0] == "bin" || args[0] == "bins") && len(args) > 1 && !strings.HasPrefix(args[1], "-") {
+			prefixLen = 2
 		}
 	}
-	tail := []string{}
-	if cut >= 0 {
-		tail = rest[cut:]
-		rest = rest[:cut]
+	prefix := args[:prefixLen]
+	tail := args[prefixLen:]
+
+	valueFlags := map[string]bool{
+		"--url": true, "--api-key": true, "--color": true, "--bin": true,
+		"--title": true, "--desc": true, "--password": true,
+		"--path": true, "--rename": true, "--name": true, "--exclude": true,
 	}
-	flags, names := []string{}, []string{}
-	for i := 0; i < len(rest); i++ {
-		a := rest[i]
-		if len(a) > 2 && strings.HasPrefix(a, "--") {
+	boolFlags := map[string]bool{
+		"--json": true, "--help": true, "-h": true, "--version": true, "-v": true,
+		"--reinit": true, "--no-password": true, "--archive": true,
+		"--no-extract": true, "-r": true, "--recursive": true,
+	}
+	var flags, rest []string
+	for i := 0; i < len(tail); i++ {
+		a := tail[i]
+		if a == "--" {
+			rest = append(rest, tail[i:]...)
+			break
+		}
+		if boolFlags[a] {
 			flags = append(flags, a)
-			if !strings.Contains(a, "=") && deleteValueFlags[a[2:]] && i+1 < len(rest) {
+			continue
+		}
+		if eq := strings.IndexByte(a, '='); eq > 0 && valueFlags[a[:eq]] {
+			flags = append(flags, a)
+			continue
+		}
+		if valueFlags[a] {
+			flags = append(flags, a)
+			if i+1 < len(tail) {
 				i++
-				flags = append(flags, rest[i])
+				flags = append(flags, tail[i])
 			}
 			continue
 		}
-		names = append(names, a)
+		rest = append(rest, a)
 	}
-	out := append(append([]string{"delete"}, flags...), names...)
-	return append(out, tail...)
+	out := make([]string, 0, len(args))
+	out = append(out, prefix...)
+	out = append(out, flags...)
+	out = append(out, rest...)
+	return out
 }
 
-// newClientApp builds the app and its verbs with the writers wired: apps are stateful,
-// so a fresh one per run keeps every invocation independent. Writer takes --help and
-// bare runs, ErrWriter takes the usage-error rendering; the verbs print their own
-// operational failures.
 func newClientApp(stdin io.Reader, stdout, stderr io.Writer) *cli.App {
 	hook := usageError(stderr)
 	return &cli.App{
-		Name:  "sandbin",
-		Usage: "publish previews to a sandbin bin: upload files, describe or list bins, take paths out, or init this directory",
-		// internal/version picks what this build can honestly say: a value the Makefile or the
-		// Containerfile injected, this checkout's commit hash, the tag a release embedded, or dev.
+		Name:         "sandbin",
+		Usage:        "publish HTML, markdown, ANSI and binary previews to a sandbin server",
 		Version:      version.String(),
 		Writer:       stdout,
 		ErrWriter:    stderr,
 		OnUsageError: hook,
-		// urfave's own cli.Exit errors (the "No help topic for ..." refusals) would otherwise
-		// print through HandleExitCoder and os.Exit inside app.Run. Swallowing the exit here
-		// lets run map the error to an exit code like every other failure. A verb's own
-		// failures have already been printed by the verb, so only ExitCoder messages echo.
 		ExitErrHandler: func(_ *cli.Context, err error) {
 			if exitErr, ok := err.(cli.ExitCoder); ok && exitErr.Error() != "" {
 				fmt.Fprintln(stderr, exitErr.Error())
 			}
 		},
 		Commands: []*cli.Command{
-			uploadCommand(stdin, stdout, stderr, hook),
+			pingCommand(stdout, stderr, hook),
 			initCommand(stdin, stdout, stderr, hook),
-			deleteCommand(stdout, stderr, hook),
-			describeCommand(stdout, stderr, hook),
-			listCommand(stdout, stderr, hook),
+			binsCommand(stdout, stderr, hook),
+			binCommand(stdin, stdout, stderr, hook),
 		},
 	}
 }
 
-// usageError renders urfave's usage failures onto stderr: v2's default renderer writes them
-// to the app's stdout Writer, and a misuse is not a help request.
 func usageError(stderr io.Writer) cli.OnUsageErrorFunc {
 	return func(c *cli.Context, err error, isCommand bool) error {
 		fmt.Fprintf(stderr, "Incorrect Usage: %s\n\n", err)
@@ -151,579 +139,152 @@ func usageError(stderr io.Writer) cli.OnUsageErrorFunc {
 	}
 }
 
-// settingFlags are the two settings every verb reads the same ladder by: the flag, then
-// its environment variable, then this directory's config file. The flag carries no default
-// so a value it does not carry can fall through, and it carries no EnvVars either: the
-// ladder reads the environment itself, which keeps c.IsSet a straight answer about the
-// command line. Each Usage names the variable so --help stays honest.
 func settingFlags() []cli.Flag {
 	return []cli.Flag{
-		&cli.StringFlag{Name: "url", Usage: "sandbin server base URL ($SANDBIN_URL)"},
-		&cli.StringFlag{Name: "api-key", Usage: "pre-shared API key to send as X-API-Key ($SANDBIN_API_KEY)"},
+		&cli.StringFlag{Name: "url", Usage: "sandbin server URL (default: SANDBIN_URL or .sandbin.yaml)"},
+		&cli.StringFlag{Name: "api-key", Usage: "API key (default: SANDBIN_API_KEY or .sandbin.yaml)"},
 	}
 }
 
-// metadataFlags are the two bin fields upload and delete carry; a flag that was given says
-// something about the field even when the value it carries is the empty string.
-func metadataFlags() []cli.Flag {
+func commonFlags() []cli.Flag {
 	return []cli.Flag{
-		&cli.StringFlag{Name: "title", Usage: "single-line title to give the bin"},
-		&cli.StringFlag{Name: "description", Usage: "single-line description to give the bin"},
+		jsonFlag(),
+		colorFlag(),
 	}
 }
 
-// settings is a verb's ladder answer for the url, the API key and the config file that
-// sits under both. The file is read before the key guard: a corrupt one must fail loudly
-// and make no request, not quietly fall through to a second bin.
+func jsonFlag() cli.Flag {
+	return &cli.BoolFlag{Name: "json", Usage: "print one JSON report on stdout"}
+}
+
 type settings struct {
+	base     string
+	apiKey   string
+	password string
 	cfg      clientConfig
 	cfgFound bool
-	baseURL  string
-	apiKey   string
 }
 
+// readSettings resolves connection settings with precedence: flag > env > inherited .sandbin.yaml.
 func readSettings(c *cli.Context, dir string) (settings, error) {
-	var s settings
-	cfg, cfgFound, err := readConfig(dir)
+	cfg, cfgFound, err := readInheritedConfig(dir)
 	if err != nil {
-		return s, err
+		return settings{}, err
 	}
-	s.cfg, s.cfgFound = cfg, cfgFound
-	s.baseURL, s.apiKey = c.String("url"), c.String("api-key")
-	if s.baseURL == "" {
-		s.baseURL = os.Getenv("SANDBIN_URL")
+	base := c.String("url")
+	if base == "" {
+		base = os.Getenv("SANDBIN_URL")
 	}
-	if s.apiKey == "" {
-		s.apiKey = os.Getenv("SANDBIN_API_KEY")
+	if base == "" && cfgFound {
+		base = cfg.URL
 	}
-	if cfgFound {
-		if s.baseURL == "" && cfg.URL != "" {
-			s.baseURL = cfg.URL
-		}
-		if s.apiKey == "" && cfg.APIKey != "" {
-			s.apiKey = cfg.APIKey
-		}
-	}
-	// No url from anywhere is a refusal, not a guess at a server: the line names every
-	// way in, and init is the fix it points at.
-	if s.baseURL == "" {
+	if base == "" {
 		return settings{}, errors.New("no server URL: pass --url, set SANDBIN_URL or run sandbin init")
 	}
-	return s, nil
-}
-
-// reportFailure writes one operational failure the way sandbin always has: a
-// "sandbin:" line on stderr, and when the server answered 401 for a bin password
-// the run was not given, the line naming SANDBIN_BIN_PASSWORD. The error itself goes
-// back to run, which maps it to the exit code; urfave prints nothing extra for a plain
-// action error.
-func reportFailure(stderr io.Writer, err error) {
-	fmt.Fprintln(stderr, "sandbin:", err)
-	var api *apiError
-	if errors.As(err, &api) && api.status == http.StatusUnauthorized {
-		fmt.Fprintln(stderr, "sandbin: set SANDBIN_BIN_PASSWORD to this bin's password")
+	key := c.String("api-key")
+	if key == "" {
+		key = os.Getenv("SANDBIN_API_KEY")
 	}
+	if key == "" && cfgFound {
+		key = cfg.APIKey
+	}
+	return settings{
+		base:     base,
+		apiKey:   key,
+		password: os.Getenv("SANDBIN_BIN_PASSWORD"),
+		cfg:      cfg,
+		cfgFound: cfgFound,
+	}, nil
 }
 
-// jsonFlag is the machine-readable output switch, offered to the four verbs that carry work
-// and not to init, whose output is a setup transcript for a person.
-func jsonFlag() cli.Flag {
-	return &cli.BoolFlag{Name: "json", Usage: "print the run as one JSON action report on stdout"}
+func reportFailure(stderr io.Writer, err error) {
+	var apiErr *apiError
+	if errors.As(err, &apiErr) && apiErr.status == http.StatusUnauthorized {
+		fmt.Fprintln(stderr, "sandbin: bin is password-protected; set SANDBIN_BIN_PASSWORD")
+		return
+	}
+	fmt.Fprintln(stderr, "sandbin:", err)
 }
 
-// printJSONReport writes the run's one JSON action report to stdout, with a trailing
-// newline. Actions always prints as an array, even an empty one.
 func printJSONReport(stdout io.Writer, rep clientReport) {
 	if rep.Actions == nil {
 		rep.Actions = []clientAction{}
 	}
-	out, err := json.Marshal(rep)
-	if err != nil {
-		return // unreachable: note keeps every result valid JSON
-	}
-	fmt.Fprintln(stdout, string(out))
+	enc := json.NewEncoder(stdout)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(rep)
 }
 
-// failureReport is the --json answer of a failed run: the bin it had resolved, the actions
-// that completed plus the failed step's, and the message — the refusal envelope's when a
-// server answered, the client's own sentence when none did.
 func failureReport(cl *client, bin string, err error) clientReport {
-	rep := clientReport{Status: "error", Message: refusalMessage(err)}
+	var rep clientReport
+	rep.Status = "error"
+	rep.Bin = bin
 	if cl != nil {
-		rep.Actions = cl.actions
 		if bin != "" {
-			rep.Bin, rep.URL = bin, cl.binURL(bin)
+			rep.URL = cl.binURL(bin)
+		} else if cl.base != nil {
+			rep.URL = cl.base.String()
 		}
+		rep.Actions = cl.actions
 	}
+	rep.Message = refusalMessage(err)
 	return rep
 }
 
-// refusalMessage is what --json puts in message: an apiError's message is exactly the
-// sentence the human path relays; any other error is its own sentence.
 func refusalMessage(err error) string {
-	var api *apiError
-	if errors.As(err, &api) {
-		return api.message
+	var apiErr *apiError
+	if errors.As(err, &apiErr) && apiErr.status == http.StatusUnauthorized {
+		return "bin is password-protected; set SANDBIN_BIN_PASSWORD"
 	}
 	return err.Error()
 }
 
-// uploadCommand is sandbin upload: file arguments and piped stdin go into this
-// directory's bin, and a metadata flag on its own describes the bin without uploading.
-func uploadCommand(stdin io.Reader, stdout, stderr io.Writer, hook cli.OnUsageErrorFunc) *cli.Command {
-	flags := append(settingFlags(),
-		&cli.StringFlag{Name: "bin", Usage: "an existing bin hash to upload into"},
-		&cli.BoolFlag{Name: "new", Usage: "create a fresh bin instead of reusing this directory's"},
-		&cli.StringFlag{Name: "name", Usage: "the path to upload piped-in stdin as"},
-	)
-	flags = append(flags, metadataFlags()...)
-	flags = append(flags,
-		&cli.StringFlag{Name: "archive", Usage: "upload this folder as one tar.gz the server unpacks into the bin"},
-		&cli.BoolFlag{Name: "no-extract", Usage: "put every upload with ?raw=1, so archive bodies are stored raw"},
-		jsonFlag(),
-	)
-	cmd := &cli.Command{
-		Name:      "upload",
-		Usage:     "upload files and piped stdin into this directory's bin",
-		ArgsUsage: "[file...]",
-		Flags:     flags,
-		Action: func(c *cli.Context) error {
-			return runUpload(c, stdin, stdout, stderr)
-		},
-	}
-	cmd.OnUsageError = hook
-	return cmd
-}
-
-// runUpload is the whole upload verb: it refuses what the server would refuse before making
-// a request, reads stdin before choosing a bin, and holds its stdout lines until every
-// request has succeeded.
-func runUpload(c *cli.Context, stdin io.Reader, stdout, stderr io.Writer) (err error) {
-	jsonMode := c.Bool("json")
-	// cl and bin must outlive an error return so the failure report can still name them.
-	var (
-		cl          *client
-		bin         string
-		protected   bool
-		justCreated bool
-	)
-	defer func() {
-		if err != nil {
-			if jsonMode {
-				printJSONReport(stdout, failureReport(cl, bin, err))
-			} else {
-				reportFailure(stderr, err)
-			}
-		}
-	}()
-
-	binFlag, newBin := c.String("bin"), c.Bool("new")
-	if binFlag != "" && newBin {
-		return errors.New("use either --bin or --new, not both")
-	}
-	// A metadata flag that was given says something about the bin's fields, even when the
-	// value it carries is the empty string.
-	titleGiven, descriptionGiven := c.IsSet("title"), c.IsSet("description")
-	archiveGiven := c.IsSet("archive")
-	titleFlag, descriptionFlag := c.String("title"), c.String("description")
-
-	// Metadata is checked before any request, the way an upload name is, because argv can
-	// carry a newline the transport would not carry.
-	if err := cleanMetadata("title", titleFlag, maxTitleBytes); err != nil {
-		return err
-	}
-	if err := cleanMetadata("description", descriptionFlag, maxDescriptionBytes); err != nil {
-		return err
-	}
-
-	dir, err := os.Getwd()
-	if err != nil {
-		return err
-	}
-	s, err := readSettings(c, dir)
-	if err != nil {
-		return err
-	}
-
-	// A write run without the key would only charge this address a 30 minute block, so it
-	// makes no request at all.
-	if s.apiKey == "" {
-		return errors.New("no API key: pass --api-key, set SANDBIN_API_KEY or run sandbin init")
-	}
-
-	// The bin password is env-only on purpose: no flag puts it on a command line.
-	cl, err = newClient(s.baseURL, s.apiKey, os.Getenv("SANDBIN_BIN_PASSWORD"))
-	if err != nil {
-		return err
-	}
-	cl.noExtract = c.Bool("no-extract")
-
-	// A run with no upload targets is refused, unless it came to say what the bin holds:
-	// a metadata flag is a job of its own, and --archive brings its own target — though
-	// piped stdin still needs a --name whichever run it is.
-	metaRun := titleGiven || descriptionGiven
-
-	var names []string
-	var stdinName string
-	args := c.Args().Slice()
-	nameFlag := c.String("name")
-	if len(args) > 0 || nameFlag != "" || (!archiveGiven && !metaRun) {
-		names, stdinName, err = uploadTargets(args, nameFlag, stdin)
-		if err != nil {
-			return err
-		}
-	} else if archiveGiven && stdinCarriesUpload(stdin) {
-		// --archive brings its own upload target, but it does not make a piped stdin
-		// meaningless: what was piped in still needs a --name to say what it uploads, the
-		// same refusal a run without --archive gives. Silently dropping it is not.
-		return errors.New("stdin needs --name to say what it uploads")
-	}
-	// stdin is read before the bin is chosen, so an oversized stream makes no request and
-	// leaves no bin behind.
-	var stdinBody []byte
-	if stdinName != "" {
-		stdinBody, err = readStdin(stdin)
-		if err != nil {
-			return err
-		}
-	}
-
-	// --archive is checked and built before the bin is chosen too: a folder that cannot be
-	// uploaded makes no request and leaves no bin behind. The temp file is removed on every
-	// exit path, including an upload failure.
-	var archiveFile, archiveName string
-	if archiveGiven {
-		folder, err := cleanArchiveFolder(c.String("archive"))
-		if err != nil {
-			return err
-		}
-		archiveFile, err = buildArchive(folder)
-		if err != nil {
-			return err
-		}
-		defer os.Remove(archiveFile)
-		archiveName = path.Base(folder) + ".tar.gz"
-	}
-
-	bin, protected, justCreated, err = resolveBin(cl, dir, s.cfg, s.cfgFound, binFlag, newBin, titleFlag, descriptionFlag)
-	if err != nil {
-		return err
-	}
-	if protected && cl.password == "" {
-		fmt.Fprintf(stderr, "sandbin: warning: bin %s has a password and SANDBIN_BIN_PASSWORD is not set\n", bin)
-	}
-
-	// Lines are held until every upload has succeeded, so a failed run prints nothing on
-	// stdout.
-	lines := make([]string, 0, len(names)+2)
-	if metaRun && !justCreated {
-		// A bin this run did not create takes its metadata as one PATCH before any upload,
-		// so a later upload failure still leaves the bin saying what it was meant to hold.
-		// A given flag replaces its field, and the empty value one carries clears it.
-		if err := patchBinMeta(cl, bin, titleGiven, titleFlag, descriptionGiven, descriptionFlag); err != nil {
-			return err
-		}
-		lines = append(lines, "updated /"+bin+"/")
-	}
-	for _, name := range names {
-		created, extracted, err := uploadFile(cl, bin, name)
-		if err != nil {
-			return err
-		}
-		lines = append(lines, resultLine(created, extracted, cl.fileURL(bin, name)))
-	}
-	if stdinName != "" {
-		created, extracted, err := cl.putFile(bin, stdinName, bytes.NewReader(stdinBody))
-		if err != nil {
-			return err
-		}
-		lines = append(lines, resultLine(created, extracted, cl.fileURL(bin, stdinName)))
-	}
-	if archiveFile != "" {
-		// The folder archive uploads last, after the file arguments and stdin of the same
-		// run. --no-extract sends the ?raw=1 opt-out, so there the archive itself is what
-		// lands in the bin.
-		f, err := os.Open(archiveFile)
-		if err != nil {
-			return err
-		}
-		defer f.Close()
-		created, extracted, err := cl.putFile(bin, archiveName, f)
-		if err != nil {
-			return err
-		}
-		lines = append(lines, resultLine(created, extracted, cl.fileURL(bin, archiveName)))
-	}
-
-	if jsonMode {
-		printJSONReport(stdout, clientReport{Status: "ok", Bin: bin, URL: cl.binURL(bin), Actions: cl.actions})
+func finishOutcome(err error, cl *client, bin string, jsonOut bool, stdout, stderr io.Writer) error {
+	if err == nil {
 		return nil
 	}
-	lines = append(lines, cl.binURL(bin))
-	for _, line := range lines {
-		fmt.Fprintln(stdout, line)
+	if jsonOut {
+		printJSONReport(stdout, failureReport(cl, bin, err))
+		return err
 	}
-	return nil
+	reportFailure(stderr, err)
+	return err
 }
 
-// patchBinMeta sends the metadata of a bin this run did not create as one PATCH: a given
-// flag replaces its field, and the empty value one carries clears it.
-func patchBinMeta(cl *client, bin string, titleGiven bool, titleFlag string, descriptionGiven bool, descriptionFlag string) error {
-	var titlePatch, descriptionPatch *string
-	if titleGiven {
-		titlePatch = &titleFlag
-	}
-	if descriptionGiven {
-		descriptionPatch = &descriptionFlag
-	}
-	return cl.patchBinMeta(bin, titlePatch, descriptionPatch)
-}
+// --- ping ---
 
-// deleteCommand is sandbin delete: named paths and folders come out of this
-// directory's bin and nothing goes in, so the flags that put things in are not even
-// defined on it. Metadata flags ride along, and the PATCH they carry runs first.
-func deleteCommand(stdout, stderr io.Writer, hook cli.OnUsageErrorFunc) *cli.Command {
-	flags := append(settingFlags(),
-		&cli.StringFlag{Name: "bin", Usage: "an existing bin hash to delete from"},
-	)
-	flags = append(flags, metadataFlags()...)
-	flags = append(flags,
-		&cli.StringSliceFlag{Name: "folder", Usage: "delete this folder and everything under it; repeat it per folder"},
-		jsonFlag(),
-	)
+func pingCommand(stdout, stderr io.Writer, hook cli.OnUsageErrorFunc) *cli.Command {
+	flags := append([]cli.Flag{
+		&cli.StringFlag{Name: "url", Usage: "sandbin server URL (default: SANDBIN_URL or .sandbin.yaml)"},
+	}, commonFlags()...)
 	cmd := &cli.Command{
-		Name:      "delete",
-		Usage:     "take named paths and folders out of this directory's bin",
-		ArgsUsage: "[path...]",
-		Flags:     flags,
-		Action: func(c *cli.Context) error {
-			return runDelete(c, stdout, stderr)
-		},
-	}
-	cmd.OnUsageError = hook
-	return cmd
-}
-
-// runDelete is the whole delete verb: a delete run reads this directory's bin exactly like
-// describe does and never makes one, and its lines are held until every request has
-// succeeded.
-func runDelete(c *cli.Context, stdout, stderr io.Writer) (err error) {
-	jsonMode := c.Bool("json")
-	var (
-		cl        *client
-		bin       string
-		protected bool
-	)
-	defer func() {
-		if err != nil {
-			if jsonMode {
-				printJSONReport(stdout, failureReport(cl, bin, err))
-			} else {
-				reportFailure(stderr, err)
-			}
-		}
-	}()
-
-	paths, folders := c.Args().Slice(), c.StringSlice("folder")
-	if len(paths) == 0 && len(folders) == 0 {
-		return errors.New("delete names the paths to take out: pass file arguments or --folder NAME")
-	}
-	// Delete names are checked the way upload names are, before any request: a path
-	// ending in a slash names a folder and --folder is the flag that names one.
-	targets, err := cleanDeleteTargets(paths, folders)
-	if err != nil {
-		return err
-	}
-
-	titleGiven, descriptionGiven := c.IsSet("title"), c.IsSet("description")
-	titleFlag, descriptionFlag := c.String("title"), c.String("description")
-	if err := cleanMetadata("title", titleFlag, maxTitleBytes); err != nil {
-		return err
-	}
-	if err := cleanMetadata("description", descriptionFlag, maxDescriptionBytes); err != nil {
-		return err
-	}
-
-	dir, err := os.Getwd()
-	if err != nil {
-		return err
-	}
-	s, err := readSettings(c, dir)
-	if err != nil {
-		return err
-	}
-	if s.apiKey == "" {
-		return errors.New("no API key: pass --api-key, set SANDBIN_API_KEY or run sandbin init")
-	}
-
-	cl, err = newClient(s.baseURL, s.apiKey, os.Getenv("SANDBIN_BIN_PASSWORD"))
-	if err != nil {
-		return err
-	}
-
-	bin, protected, err = resolveExistingBin(cl, dir, s.cfg, s.cfgFound, c.String("bin"), "delete")
-	if err != nil {
-		return err
-	}
-	if protected && cl.password == "" {
-		fmt.Fprintf(stderr, "sandbin: warning: bin %s has a password and SANDBIN_BIN_PASSWORD is not set\n", bin)
-	}
-
-	// Lines are held until every request has succeeded, the way an upload run holds its
-	// own, so a failed run prints nothing on stdout.
-	var lines []string
-	if titleGiven || descriptionGiven {
-		// The bin says what it holds before the paths come out of it, so the metadata
-		// answer is the run's first line.
-		if err := patchBinMeta(cl, bin, titleGiven, titleFlag, descriptionGiven, descriptionFlag); err != nil {
-			return err
-		}
-		lines = append(lines, "updated /"+bin+"/")
-	}
-	for _, target := range targets {
-		deleted, err := cl.deletePaths(bin, target.name, target.folder)
-		if err != nil {
-			// The refusal names the path this run aimed at, which is what a reader needs
-			// to fix the command, and keeps the server's own error reachable, which is how
-			// a 401 still earns its SANDBIN_BIN_PASSWORD hint.
-			return fmt.Errorf("delete %q: %w", target.name, err)
-		}
-		for _, name := range deleted {
-			lines = append(lines, "deleted "+cl.fileURL(bin, name))
-		}
-	}
-	if jsonMode {
-		printJSONReport(stdout, clientReport{Status: "ok", Bin: bin, URL: cl.binURL(bin), Actions: cl.actions})
-		return nil
-	}
-	lines = append(lines, cl.binURL(bin))
-	for _, line := range lines {
-		fmt.Fprintln(stdout, line)
-	}
-	return nil
-}
-
-// describeCommand is sandbin describe: it prints the full inspection of the bin
-// this directory points at. It writes nothing, so it needs no API key.
-func describeCommand(stdout, stderr io.Writer, hook cli.OnUsageErrorFunc) *cli.Command {
-	flags := append(settingFlags(),
-		&cli.StringFlag{Name: "bin", Usage: "an existing bin hash to read"},
-		jsonFlag(),
-	)
-	cmd := &cli.Command{
-		Name:      "describe",
-		Usage:     "print the full inspection of the directory's bin",
+		Name:      "ping",
+		Usage:     "check server connectivity via GET /api/health without an API key",
 		ArgsUsage: "(no arguments)",
 		Flags:     flags,
 		Action: func(c *cli.Context) error {
-			return runDescribe(c, stdout, stderr)
+			return runPing(c, stdout, stderr)
 		},
 	}
 	cmd.OnUsageError = hook
 	return cmd
 }
 
-func runDescribe(c *cli.Context, stdout, stderr io.Writer) (err error) {
-	jsonMode := c.Bool("json")
-	var (
-		cl        *client
-		bin       string
-		protected bool
-	)
-	defer func() {
-		if err != nil {
-			if jsonMode {
-				printJSONReport(stdout, failureReport(cl, bin, err))
-			} else {
-				reportFailure(stderr, err)
-			}
-		}
-	}()
-
-	if extra := c.Args().Slice(); len(extra) > 0 {
-		return fmt.Errorf("describe takes no arguments: it reads a bin, it does not take one as an argument: %q", strings.Join(extra, " "))
-	}
-
-	dir, err := os.Getwd()
-	if err != nil {
-		return err
-	}
-	s, err := readSettings(c, dir)
-	if err != nil {
-		return err
-	}
-
-	cl, err = newClient(s.baseURL, s.apiKey, os.Getenv("SANDBIN_BIN_PASSWORD"))
-	if err != nil {
-		return err
-	}
-
-	bin, protected, err = resolveExistingBin(cl, dir, s.cfg, s.cfgFound, c.String("bin"), "describe")
-	if err != nil {
-		return err
-	}
-	if protected && cl.password == "" {
-		fmt.Fprintf(stderr, "sandbin: warning: bin %s has a password and SANDBIN_BIN_PASSWORD is not set\n", bin)
-	}
-	info, err := cl.inspectBin(bin)
-	if err != nil {
-		return err
-	}
-	if jsonMode {
-		printJSONReport(stdout, clientReport{Status: "ok", Bin: bin, URL: cl.binURL(bin), Actions: cl.actions})
-		return nil
-	}
-	password := "no"
-	if info.HasPassword {
-		password = "yes"
-	}
-	fmt.Fprintf(stdout, "bin: %s\ntitle: %s\ndescription: %s\npassword: %s\ncreated: %s\n",
-		info.Hash, info.Title, info.Description, password, info.CreatedAt)
-	if len(info.Files) == 0 {
-		fmt.Fprintln(stdout, "files: none")
-		return nil
-	}
-	fmt.Fprintln(stdout, "files:")
-	for _, file := range info.Files {
-		fmt.Fprintf(stdout, "  %s  %d bytes  %s\n", file.Path, file.Size, file.UpdatedAt)
-	}
-	return nil
-}
-
-// listCommand is sandbin list: it prints every bin the server holds, newest
-// first. The listing is key-gated on the server, so the run needs the API key like any
-// write, and it walks the server's pages without the user ever naming one.
-func listCommand(stdout, stderr io.Writer, hook cli.OnUsageErrorFunc) *cli.Command {
-	cmd := &cli.Command{
-		Name:      "list",
-		Usage:     "print every bin on the server, newest first",
-		ArgsUsage: "(no arguments)",
-		Flags:     append(settingFlags(), jsonFlag()),
-		Action: func(c *cli.Context) error {
-			return runList(c, stdout, stderr)
-		},
-	}
-	cmd.OnUsageError = hook
-	return cmd
-}
-
-// runList is the whole list verb: one walk of GET /api/bins, then one line per bin on
-// stdout, newest first. A bin with no title prints without the title column.
-func runList(c *cli.Context, stdout, stderr io.Writer) (err error) {
-	jsonMode := c.Bool("json")
+func runPing(c *cli.Context, stdout, stderr io.Writer) error {
+	jsonOut := c.Bool("json")
 	var cl *client
+	var err error
 	defer func() {
-		if err != nil {
-			if jsonMode {
-				printJSONReport(stdout, failureReport(cl, "", err))
-			} else {
-				reportFailure(stderr, err)
-			}
-		}
+		_ = finishOutcome(err, cl, "", jsonOut, stdout, stderr)
 	}()
 
+	st, err := newStyler(c.String("color"), jsonOut, stdout)
+	if err != nil {
+		return err
+	}
 	if extra := c.Args().Slice(); len(extra) > 0 {
-		return fmt.Errorf("list takes no arguments: it prints every bin, it does not take one: %q", strings.Join(extra, " "))
+		err = fmt.Errorf("ping takes no arguments, got %q", strings.Join(extra, " "))
+		return err
 	}
 
 	dir, err := os.Getwd()
@@ -734,49 +295,39 @@ func runList(c *cli.Context, stdout, stderr io.Writer) (err error) {
 	if err != nil {
 		return err
 	}
-
-	// The listing is a key-gated read: without the key the run refuses exactly like a
-	// write run, before any request.
-	if s.apiKey == "" {
-		return errors.New("no API key: pass --api-key, set SANDBIN_API_KEY or run sandbin init")
-	}
-
-	cl, err = newClient(s.baseURL, s.apiKey, "")
+	cl, err = newClient(s.base, "", "")
 	if err != nil {
 		return err
 	}
-	bins, err := cl.listBins()
+	latency, err := cl.ping()
 	if err != nil {
 		return err
 	}
-	if jsonMode {
-		printJSONReport(stdout, clientReport{Status: "ok", Actions: cl.actions})
+
+	if jsonOut {
+		printJSONReport(stdout, clientReport{
+			Status:  "ok",
+			URL:     cl.base.String(),
+			Actions: cl.actions,
+		})
 		return nil
 	}
-	if len(bins) == 0 {
-		fmt.Fprintln(stdout, "no bins")
-		return nil
-	}
-	for _, bin := range bins {
-		if bin.Title == "" {
-			fmt.Fprintf(stdout, "  %s  %s\n", bin.Hash, bin.CreatedAt)
-			continue
-		}
-		fmt.Fprintf(stdout, "  %s  %s  %s\n", bin.Hash, bin.CreatedAt, bin.Title)
-	}
+	fmt.Fprintf(stdout, "%s %s (%s)\n", st.green("ok"), cl.base.String(), latency.Round(1e5))
 	return nil
 }
 
-// initCommand is sandbin init: it settles this project's .sandbin.yaml with a url
-// and key the server has just accepted.
+// --- init ---
+
 func initCommand(stdin io.Reader, stdout, stderr io.Writer, hook cli.OnUsageErrorFunc) *cli.Command {
+	flags := append(settingFlags(),
+		&cli.BoolFlag{Name: "reinit", Usage: "overwrite an existing .sandbin.yaml instead of refusing"},
+	)
+	flags = append(flags, commonFlags()...)
 	cmd := &cli.Command{
 		Name:      "init",
 		Usage:     "settle this project's .sandbin.yaml with a url and key the server has just accepted",
 		ArgsUsage: "(no arguments)",
-		Flags: append(settingFlags(),
-			&cli.BoolFlag{Name: "reinit", Usage: "overwrite an existing .sandbin.yaml instead of refusing"},
-		),
+		Flags:     flags,
 		Action: func(c *cli.Context) error {
 			return runInit(c, stdin, stdout, stderr)
 		},
@@ -785,22 +336,23 @@ func initCommand(stdin io.Reader, stdout, stderr io.Writer, hook cli.OnUsageErro
 	return cmd
 }
 
-// runInit answers init: values come from flag, then env, then the existing file; what is
-// still missing on a terminal is asked, and what is missing without one refuses — the url
-// for its own line, then the key. Nothing is written until the server has verified the
-// key, so init never saves a broken setup, and it stores only what this run chose or what
-// the file already had: a setting the environment alone supplied creates no field. A
-// project whose file already holds both a url and a key is re-initialized only by consent:
-// a y at the terminal question, or --reinit for a script.
 func runInit(c *cli.Context, stdin io.Reader, stdout, stderr io.Writer) (err error) {
-	// init reports its own failures without the 401 bin-password hint line: it verifies an
-	// API key, and a bin password has no part in that.
+	jsonOut := c.Bool("json")
+	var cl *client
 	defer func() {
 		if err != nil {
-			fmt.Fprintln(stderr, "sandbin:", err)
+			if jsonOut {
+				printJSONReport(stdout, failureReport(cl, "", err))
+			} else {
+				fmt.Fprintln(stderr, "sandbin:", err)
+			}
 		}
 	}()
 
+	st, err := newStyler(c.String("color"), jsonOut, stdout)
+	if err != nil {
+		return err
+	}
 	if extra := c.Args().Slice(); len(extra) > 0 {
 		return errors.New("init takes no file arguments: its settings are --url and --api-key")
 	}
@@ -814,15 +366,10 @@ func runInit(c *cli.Context, stdin io.Reader, stdout, stderr io.Writer) (err err
 		return err
 	}
 
-	// The re-initialization guard: the file holding both a sandbin_url and an api_key is
-	// the marker — a partial file is not initialized, and neither are flags or the
-	// environment, because supplying new values is exactly the overwrite the guard exists
-	// to confirm. It sits before the ladder, any prompt, the verification and any write,
-	// so a refusal or a cancel requests and writes nothing.
 	reader := bufio.NewReader(stdin)
 	reinit := c.Bool("reinit")
 	if cfgFound && cfg.URL != "" && cfg.APIKey != "" && !reinit {
-		if !isTerminal(stdin) {
+		if !isTerminal(stdin) || jsonOut {
 			return fmt.Errorf(".sandbin.yaml is already initialized for %s: pass --reinit to overwrite it, or delete the file to start over", cfg.URL)
 		}
 		fmt.Fprintf(stderr, "sandbin: warning: .sandbin.yaml is already initialized for %s\n", cfg.URL)
@@ -834,12 +381,8 @@ func runInit(c *cli.Context, stdin io.Reader, stdout, stderr io.Writer) (err err
 		}
 	}
 
-	// The flag > env > file ladder, same as an upload verb; the flags carry no default
-	// precisely so a value they do not carry can fall through to a prompt. The ladder
-	// reads the environment itself, exactly like readSettings, which is what makes
-	// c.IsSet the straight answer about the command line that the write rule below needs.
-	// A flag answered with the empty string is nothing given, so it is not a choice.
-	flagGiven, keyFlagged := c.IsSet("url") && c.String("url") != "", c.IsSet("api-key") && c.String("api-key") != ""
+	flagGiven := c.IsSet("url") && c.String("url") != ""
+	keyFlagged := c.IsSet("api-key") && c.String("api-key") != ""
 	base := c.String("url")
 	if base == "" {
 		base = os.Getenv("SANDBIN_URL")
@@ -855,19 +398,12 @@ func runInit(c *cli.Context, stdin io.Reader, stdout, stderr io.Writer) (err err
 		key = cfg.APIKey
 	}
 
-	// A prompt answer is the human's own choice and so is storable; a bare Enter at the
-	// url prompt is that human taking the address the prompt shows. With no terminal to
-	// ask, a url nobody supplied is a refusal rather than a guess at a server — and a
-	// stdin that reads as a terminal yet answers nothing (/dev/null, an EOF on an empty
-	// line) has supplied nothing, so it falls through to the refusal too.
 	typedURL, typedKey := false, false
-	if base == "" && isTerminal(stdin) {
+	if base == "" && isTerminal(stdin) && !jsonOut {
 		fmt.Fprintf(stdout, "sandbin_url [%s]: ", defaultURL)
 		line, _ := reader.ReadString('\n')
 		base = strings.TrimRight(line, "\r\n")
 		typedURL = true
-		// Only a read that actually carries the Enter — a line with its newline — is an
-		// answer of "take the default"; an empty read is silence.
 		if base == "" && strings.ContainsAny(line, "\r\n") {
 			base = defaultURL
 		}
@@ -875,8 +411,7 @@ func runInit(c *cli.Context, stdin io.Reader, stdout, stderr io.Writer) (err err
 	if base == "" {
 		return errors.New("no server URL: pass --url or set SANDBIN_URL")
 	}
-	if key == "" && isTerminal(stdin) {
-		// shortcut: visible echo for the key prompt; upgrade with golang.org/x/term ReadPassword if agents ever need masking
+	if key == "" && isTerminal(stdin) && !jsonOut {
 		fmt.Fprint(stdout, "api_key: ")
 		line, _ := reader.ReadString('\n')
 		key = strings.TrimRight(line, "\r\n")
@@ -886,7 +421,7 @@ func runInit(c *cli.Context, stdin io.Reader, stdout, stderr io.Writer) (err err
 		return errors.New("no API key: pass --api-key, set SANDBIN_API_KEY or answer the init prompt")
 	}
 
-	cl, err := newClient(base, key, "")
+	cl, err = newClient(base, key, "")
 	if err != nil {
 		return err
 	}
@@ -894,13 +429,7 @@ func runInit(c *cli.Context, stdin io.Reader, stdout, stderr io.Writer) (err err
 		return err
 	}
 
-	// What gets stored: this run's own choice (a flag, a prompt answer) or a field the
-	// file already had, which follows the verified value. A value that came only from the
-	// environment may update such a field but never creates one, so an env-only init
-	// writes neither and its file is not an initialized one. An empty value is never
-	// stored. The file's bin and protected belong to its url: they survive only when that
-	// url is the one being saved. Writing the verified key is init's job and only init's.
-	next := clientConfig{}
+	next := clientConfig{Root: cfg.Root}
 	if flagGiven || typedURL || (cfgFound && cfg.URL != "") {
 		next.URL = base
 	}
@@ -917,356 +446,1135 @@ func runInit(c *cli.Context, stdin io.Reader, stdout, stderr io.Writer) (err err
 	if err := ensureGitignore(dir); err != nil {
 		return err
 	}
-	fmt.Fprintf(stdout, "initialized %s\n", base)
+	if jsonOut {
+		printJSONReport(stdout, clientReport{
+			Status:  "ok",
+			URL:     cl.base.String(),
+			Actions: cl.actions,
+		})
+		return nil
+	}
+	fmt.Fprintf(stdout, "%s %s\n", st.green("initialized"), base)
 	return nil
 }
 
-// deleteTarget is one path a delete run takes out of the bin, marked with the folder shape
-// the server reads it by.
-type deleteTarget struct {
-	name   string
-	folder bool
+// --- bins ---
+
+func binsCommand(stdout, stderr io.Writer, hook cli.OnUsageErrorFunc) *cli.Command {
+	cmd := &cli.Command{
+		Name:  "bins",
+		Usage: "manage bins (create, list, info, edit, delete)",
+		Subcommands: []*cli.Command{
+			binsCreateCommand(stdout, stderr, hook),
+			binsListCommand(stdout, stderr, hook),
+			binsInfoCommand(stdout, stderr, hook),
+			binsEditCommand(stdout, stderr, hook),
+			binsDeleteCommand(stdout, stderr, hook),
+		},
+	}
+	cmd.OnUsageError = hook
+	return cmd
 }
 
-// cleanDeleteTargets cleans every delete path and --folder name the way an upload name is
-// cleaned, before any request. The file paths come first and the folders after, each in
-// the order the run gave them.
-func cleanDeleteTargets(files, folders []string) ([]deleteTarget, error) {
-	targets := make([]deleteTarget, 0, len(files)+len(folders))
-	for _, raw := range files {
-		name, err := cleanDeleteName(raw)
-		if err != nil {
-			return nil, err
-		}
-		targets = append(targets, deleteTarget{name: name})
+func binsCreateCommand(stdout, stderr io.Writer, hook cli.OnUsageErrorFunc) *cli.Command {
+	flags := append(settingFlags(),
+		&cli.StringFlag{Name: "title", Usage: "short label for the bin"},
+		&cli.StringFlag{Name: "desc", Usage: "short description for the bin"},
+		&cli.StringFlag{Name: "password", Usage: "password to protect the bin (default: SANDBIN_BIN_PASSWORD)"},
+	)
+	flags = append(flags, commonFlags()...)
+	cmd := &cli.Command{
+		Name:      "create",
+		Usage:     "create a new bin and save its hash to .sandbin.yaml",
+		ArgsUsage: "(no arguments)",
+		Flags:     flags,
+		Action: func(c *cli.Context) error {
+			return runBinsCreate(c, stdout, stderr)
+		},
 	}
-	for _, raw := range folders {
-		name, err := cleanDeleteFolderName(raw)
-		if err != nil {
-			return nil, err
-		}
-		targets = append(targets, deleteTarget{name: name, folder: true})
-	}
-	return targets, nil
+	cmd.OnUsageError = hook
+	return cmd
 }
 
-// cleanDeleteName cleans one delete path with the upload name's rules. A name ending in a
-// slash names a folder, and --folder is the flag that names a folder, so the refusal points
-// there with the name it wants.
-func cleanDeleteName(raw string) (string, error) {
-	if strings.HasSuffix(raw, "/") {
-		folder := strings.TrimSuffix(raw, "/")
-		if cleaned, err := cleanUploadName(folder); err == nil {
-			folder = cleaned
-		}
-		return "", fmt.Errorf("delete %q names a folder: use --folder %s", raw, folder)
-	}
-	name, err := cleanUploadName(raw)
+func runBinsCreate(c *cli.Context, stdout, stderr io.Writer) error {
+	jsonOut := c.Bool("json")
+	var cl *client
+	var bin string
+	var err error
+	defer func() {
+		_ = finishOutcome(err, cl, bin, jsonOut, stdout, stderr)
+	}()
+
+	st, err := newStyler(c.String("color"), jsonOut, stdout)
 	if err != nil {
-		return "", fmt.Errorf("delete %q: %v", raw, err)
+		return err
 	}
-	return name, nil
-}
+	if extra := c.Args().Slice(); len(extra) > 0 {
+		err = fmt.Errorf("bins create takes no arguments, got %q", strings.Join(extra, " "))
+		return err
+	}
 
-// cleanDeleteFolderName cleans one --folder name with the upload name's rules. The slash
-// that marks a folder goes on the request, so a name carrying one is refused rather than
-// sent doubled.
-func cleanDeleteFolderName(raw string) (string, error) {
-	if strings.HasSuffix(raw, "/") {
-		return "", fmt.Errorf("--folder %q needs no trailing slash: the client sends it", raw)
+	title := c.String("title")
+	desc := c.String("desc")
+	if err = cleanMetadata("title", title, maxTitleBytes); err != nil {
+		return err
 	}
-	name, err := cleanUploadName(raw)
+	if err = cleanMetadata("description", desc, maxDescriptionBytes); err != nil {
+		return err
+	}
+
+	dir, err := os.Getwd()
 	if err != nil {
-		return "", fmt.Errorf("--folder %q: %v", raw, err)
+		return err
 	}
-	return name, nil
-}
-
-// resolveBin picks the bin to upload into: --bin, then this directory's config file when
-// its sandbin_url matches the url in use, then a new bin written to the config file so the
-// next run reuses it. --new skips straight to a new bin. A written file keeps whatever
-// api_key it already held — an upload run never newly persists one. A bin made here takes
-// its metadata in the creation POST, and justCreated is what tells the caller no second
-// request is needed for it.
-func resolveBin(c *client, dir string, cfg clientConfig, cfgFound bool, binFlag string, newBin bool, title, description string) (string, bool, bool, error) {
-	if binFlag != "" {
-		hash, err := cleanBinHash(binFlag)
-		return hash, false, false, err
-	}
-
-	base := c.base.String()
-	if !newBin && cfgFound && cfg.Bin != "" && cfg.URL == base {
-		return cfg.Bin, cfg.Protected, false, nil
-	}
-
-	hash, err := c.createBin(title, description)
+	s, err := readSettings(c, dir)
 	if err != nil {
-		return "", false, false, err
+		return err
 	}
-	protected := c.password != ""
-	if err := writeConfig(dir, clientConfig{URL: base, APIKey: cfg.APIKey, Bin: hash, Protected: protected}); err != nil {
-		// The bin exists on the server now, so the run must report its hash: rerunning
-		// would only create a second bin, not recover this one.
-		return "", false, false, fmt.Errorf("created bin %s but could not save it: %v", hash, err)
+	if s.apiKey == "" {
+		err = errors.New("no API key: pass --api-key, set SANDBIN_API_KEY or run sandbin init")
+		return err
 	}
-	return hash, protected, true, nil
+	password := s.password
+	if c.IsSet("password") {
+		password = c.String("password")
+	}
+	if len(password) > maxPasswordBytes {
+		err = fmt.Errorf("password over %d bytes", maxPasswordBytes)
+		return err
+	}
+
+	cl, err = newClient(s.base, s.apiKey, password)
+	if err != nil {
+		return err
+	}
+	bin, err = cl.createBin(title, desc)
+	if err != nil {
+		return err
+	}
+
+	localCfg, _, err := readConfig(dir)
+	if err != nil {
+		return err
+	}
+	localCfg.Bin = bin
+	localCfg.Protected = password != ""
+	if err = writeConfig(dir, localCfg); err != nil {
+		return err
+	}
+	if err = ensureGitignore(dir); err != nil {
+		return err
+	}
+
+	if jsonOut {
+		printJSONReport(stdout, clientReport{
+			Status:  "ok",
+			Bin:     bin,
+			URL:     cl.binURL(bin),
+			Actions: cl.actions,
+		})
+		return nil
+	}
+	fmt.Fprintf(stdout, "%s %s (%s)\n", st.green("created"), st.bold(bin), cl.binURL(bin))
+	return nil
 }
 
-// resolveExistingBin is the bin a describe or delete run uses: --bin, or this directory's
-// config file when its sandbin_url matches the url in use. Neither kind of run makes a bin,
-// so a directory with neither gets an error naming what it needs, in the words of the run
-// that asked.
-func resolveExistingBin(c *client, dir string, cfg clientConfig, cfgFound bool, binFlag, runName string) (string, bool, error) {
-	if binFlag != "" {
-		hash, err := cleanBinHash(binFlag)
-		return hash, false, err
+func binsListCommand(stdout, stderr io.Writer, hook cli.OnUsageErrorFunc) *cli.Command {
+	flags := append(settingFlags(), commonFlags()...)
+	cmd := &cli.Command{
+		Name:      "list",
+		Usage:     "list every bin on the server",
+		ArgsUsage: "(no arguments)",
+		Flags:     flags,
+		Action: func(c *cli.Context) error {
+			return runBinsList(c, stdout, stderr)
+		},
 	}
-	if !cfgFound || cfg.Bin == "" || cfg.URL != c.base.String() {
-		return "", false, fmt.Errorf("%s has no bin for this directory: pass --bin or upload something first", runName)
-	}
-	return cfg.Bin, cfg.Protected, nil
+	cmd.OnUsageError = hook
+	return cmd
 }
 
-// uploadTargets cleans every upload name and checks each local file exists and fits the
-// 100 MiB body cap, all before the first request, so a bad argument cannot leave half a
-// prototype uploaded. The cleaned stdin name is returned separately.
-func uploadTargets(args []string, nameFlag string, stdin io.Reader) ([]string, string, error) {
-	if len(args) == 0 && nameFlag == "" {
-		if isTerminal(stdin) {
-			return nil, "", errors.New("no files to upload: pass file arguments or pipe stdin with --name")
-		}
-		return nil, "", errors.New("stdin needs --name to say what it uploads")
+func runBinsList(c *cli.Context, stdout, stderr io.Writer) error {
+	jsonOut := c.Bool("json")
+	var cl *client
+	var err error
+	defer func() {
+		_ = finishOutcome(err, cl, "", jsonOut, stdout, stderr)
+	}()
+
+	st, err := newStyler(c.String("color"), jsonOut, stdout)
+	if err != nil {
+		return err
+	}
+	if extra := c.Args().Slice(); len(extra) > 0 {
+		err = fmt.Errorf("bins list takes no arguments, got %q", strings.Join(extra, " "))
+		return err
 	}
 
-	var names []string
-	for _, arg := range args {
-		name, err := cleanUploadName(arg)
-		if err != nil {
-			return nil, "", fmt.Errorf("%q: %v", arg, err)
+	dir, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+	s, err := readSettings(c, dir)
+	if err != nil {
+		return err
+	}
+	if s.apiKey == "" {
+		err = errors.New("no API key: pass --api-key, set SANDBIN_API_KEY or run sandbin init")
+		return err
+	}
+
+	cl, err = newClient(s.base, s.apiKey, "")
+	if err != nil {
+		return err
+	}
+	bins, err := cl.listBins()
+	if err != nil {
+		return err
+	}
+
+	if jsonOut {
+		printJSONReport(stdout, clientReport{
+			Status:  "ok",
+			Actions: cl.actions,
+		})
+		return nil
+	}
+	if len(bins) == 0 {
+		fmt.Fprintln(stdout, "(no bins)")
+		return nil
+	}
+	for _, b := range bins {
+		prot := ""
+		if b.HasPassword {
+			prot = st.yellow(" [protected]")
 		}
-		info, err := os.Stat(name)
+		line := st.bold(b.Hash) + prot
+		if b.Title != "" {
+			line += "  " + b.Title
+		}
+		if b.CreatedAt != "" {
+			line += "  " + st.dim(b.CreatedAt)
+		}
+		fmt.Fprintln(stdout, line)
+		fmt.Fprintf(stdout, "  %s\n", st.cyan(cl.binURL(b.Hash)))
+	}
+	return nil
+}
+
+func binsInfoCommand(stdout, stderr io.Writer, hook cli.OnUsageErrorFunc) *cli.Command {
+	flags := append(settingFlags(),
+		&cli.StringFlag{Name: "bin", Usage: "target bin hash (default: .sandbin.yaml)"},
+	)
+	flags = append(flags, commonFlags()...)
+	cmd := &cli.Command{
+		Name:      "info",
+		Usage:     "show bin metadata and stored files",
+		ArgsUsage: "(no arguments)",
+		Flags:     flags,
+		Action: func(c *cli.Context) error {
+			return runBinsInfo(c, stdout, stderr)
+		},
+	}
+	cmd.OnUsageError = hook
+	return cmd
+}
+
+func runBinsInfo(c *cli.Context, stdout, stderr io.Writer) error {
+	jsonOut := c.Bool("json")
+	var cl *client
+	var bin string
+	var err error
+	defer func() {
+		_ = finishOutcome(err, cl, bin, jsonOut, stdout, stderr)
+	}()
+
+	st, err := newStyler(c.String("color"), jsonOut, stdout)
+	if err != nil {
+		return err
+	}
+	if extra := c.Args().Slice(); len(extra) > 0 {
+		err = fmt.Errorf("bins info takes no arguments, got %q", strings.Join(extra, " "))
+		return err
+	}
+
+	dir, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+	s, err := readSettings(c, dir)
+	if err != nil {
+		return err
+	}
+	bin, err = resolveExistingBin(s, c.String("bin"))
+	if err != nil {
+		return err
+	}
+
+	cl, err = newClient(s.base, s.apiKey, s.password)
+	if err != nil {
+		return err
+	}
+	if s.cfgFound && s.cfg.Bin == bin && s.cfg.Protected && s.password == "" && !jsonOut {
+		fmt.Fprintf(stderr, "sandbin: warning: bin %s has a password and SANDBIN_BIN_PASSWORD is not set\n", bin)
+	}
+
+	info, err := cl.inspectBin(bin)
+	if err != nil {
+		return err
+	}
+
+	if jsonOut {
+		printJSONReport(stdout, clientReport{
+			Status:  "ok",
+			Bin:     bin,
+			URL:     cl.binURL(bin),
+			Actions: cl.actions,
+		})
+		return nil
+	}
+
+	fmt.Fprintf(stdout, "%s %s\n", st.bold("bin:"), info.Hash)
+	fmt.Fprintf(stdout, "%s %s\n", st.bold("url:"), st.cyan(cl.binURL(info.Hash)))
+	if info.Title != "" {
+		fmt.Fprintf(stdout, "%s %s\n", st.bold("title:"), info.Title)
+	}
+	if info.Description != "" {
+		fmt.Fprintf(stdout, "%s %s\n", st.bold("description:"), info.Description)
+	}
+	prot := "no"
+	if info.HasPassword {
+		prot = st.yellow("yes")
+	}
+	fmt.Fprintf(stdout, "%s %s\n", st.bold("protected:"), prot)
+	if info.CreatedAt != "" {
+		fmt.Fprintf(stdout, "%s %s\n", st.bold("created:"), info.CreatedAt)
+	}
+	if len(info.Files) == 0 {
+		fmt.Fprintln(stdout, "(no files)")
+		return nil
+	}
+	fmt.Fprintln(stdout, st.bold("files:"))
+	for _, f := range info.Files {
+		fmt.Fprintf(stdout, "  %s (%d bytes, updated %s)\n", f.Path, f.Size, f.UpdatedAt)
+	}
+	return nil
+}
+
+func binsEditCommand(stdout, stderr io.Writer, hook cli.OnUsageErrorFunc) *cli.Command {
+	flags := append(settingFlags(),
+		&cli.StringFlag{Name: "bin", Usage: "target bin hash (default: .sandbin.yaml)"},
+		&cli.StringFlag{Name: "title", Usage: "new bin title"},
+		&cli.StringFlag{Name: "desc", Usage: "new bin description"},
+		&cli.StringFlag{Name: "password", Usage: "set or rotate bin password"},
+		&cli.BoolFlag{Name: "no-password", Usage: "clear the bin password"},
+	)
+	flags = append(flags, commonFlags()...)
+	cmd := &cli.Command{
+		Name:      "edit",
+		Usage:     "update a bin's title, description, or password",
+		ArgsUsage: "(no arguments)",
+		Flags:     flags,
+		Action: func(c *cli.Context) error {
+			return runBinsEdit(c, stdout, stderr)
+		},
+	}
+	cmd.OnUsageError = hook
+	return cmd
+}
+
+func runBinsEdit(c *cli.Context, stdout, stderr io.Writer) error {
+	jsonOut := c.Bool("json")
+	var cl *client
+	var bin string
+	var err error
+	defer func() {
+		_ = finishOutcome(err, cl, bin, jsonOut, stdout, stderr)
+	}()
+
+	st, err := newStyler(c.String("color"), jsonOut, stdout)
+	if err != nil {
+		return err
+	}
+	if extra := c.Args().Slice(); len(extra) > 0 {
+		err = fmt.Errorf("bins edit takes no arguments, got %q", strings.Join(extra, " "))
+		return err
+	}
+
+	titleSet := c.IsSet("title")
+	descSet := c.IsSet("desc")
+	passSet := c.IsSet("password")
+	noPass := c.Bool("no-password")
+	if passSet && noPass {
+		err = errors.New("cannot use both --password and --no-password")
+		return err
+	}
+	if !titleSet && !descSet && !passSet && !noPass {
+		err = errors.New("nothing to update: pass --title, --desc, --password, or --no-password")
+		return err
+	}
+
+	var titlePtr, descPtr, passPtr *string
+	if titleSet {
+		v := c.String("title")
+		if err = cleanMetadata("title", v, maxTitleBytes); err != nil {
+			return err
+		}
+		titlePtr = &v
+	}
+	if descSet {
+		v := c.String("desc")
+		if err = cleanMetadata("description", v, maxDescriptionBytes); err != nil {
+			return err
+		}
+		descPtr = &v
+	}
+	if passSet {
+		v := c.String("password")
+		if len(v) > maxPasswordBytes {
+			err = fmt.Errorf("password over %d bytes", maxPasswordBytes)
+			return err
+		}
+		passPtr = &v
+	} else if noPass {
+		v := ""
+		passPtr = &v
+	}
+
+	dir, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+	s, err := readSettings(c, dir)
+	if err != nil {
+		return err
+	}
+	if s.apiKey == "" {
+		err = errors.New("no API key: pass --api-key, set SANDBIN_API_KEY or run sandbin init")
+		return err
+	}
+	bin, err = resolveExistingBin(s, c.String("bin"))
+	if err != nil {
+		return err
+	}
+
+	cl, err = newClient(s.base, s.apiKey, s.password)
+	if err != nil {
+		return err
+	}
+	updated, err := cl.patchBin(bin, titlePtr, descPtr, passPtr)
+	if err != nil {
+		return err
+	}
+
+	if passSet || noPass {
+		localCfg, localFound, readErr := readConfig(dir)
+		if readErr != nil {
+			return readErr
+		}
+		if localFound && localCfg.Bin == bin {
+			localCfg.Protected = updated.HasPassword
+			if err = writeConfig(dir, localCfg); err != nil {
+				return err
+			}
+		}
+	}
+
+	if jsonOut {
+		printJSONReport(stdout, clientReport{
+			Status:  "ok",
+			Bin:     bin,
+			URL:     cl.binURL(bin),
+			Actions: cl.actions,
+		})
+		return nil
+	}
+	fmt.Fprintf(stdout, "%s %s (%s)\n", st.green("updated"), st.bold(bin), cl.binURL(bin))
+	return nil
+}
+
+func binsDeleteCommand(stdout, stderr io.Writer, hook cli.OnUsageErrorFunc) *cli.Command {
+	flags := append(settingFlags(),
+		&cli.StringFlag{Name: "bin", Usage: "target bin hash (default: .sandbin.yaml)"},
+	)
+	flags = append(flags, commonFlags()...)
+	cmd := &cli.Command{
+		Name:      "delete",
+		Usage:     "delete a bin and all its files",
+		ArgsUsage: "(no arguments)",
+		Flags:     flags,
+		Action: func(c *cli.Context) error {
+			return runBinsDelete(c, stdout, stderr)
+		},
+	}
+	cmd.OnUsageError = hook
+	return cmd
+}
+
+func runBinsDelete(c *cli.Context, stdout, stderr io.Writer) error {
+	jsonOut := c.Bool("json")
+	var cl *client
+	var bin string
+	var err error
+	defer func() {
+		_ = finishOutcome(err, cl, bin, jsonOut, stdout, stderr)
+	}()
+
+	st, err := newStyler(c.String("color"), jsonOut, stdout)
+	if err != nil {
+		return err
+	}
+	if extra := c.Args().Slice(); len(extra) > 0 {
+		err = fmt.Errorf("bins delete takes no arguments, got %q", strings.Join(extra, " "))
+		return err
+	}
+
+	dir, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+	s, err := readSettings(c, dir)
+	if err != nil {
+		return err
+	}
+	if s.apiKey == "" {
+		err = errors.New("no API key: pass --api-key, set SANDBIN_API_KEY or run sandbin init")
+		return err
+	}
+	bin, err = resolveExistingBin(s, c.String("bin"))
+	if err != nil {
+		return err
+	}
+
+	cl, err = newClient(s.base, s.apiKey, s.password)
+	if err != nil {
+		return err
+	}
+	if err = cl.deleteBin(bin); err != nil {
+		return err
+	}
+
+	localCfg, localFound, readErr := readConfig(dir)
+	if readErr != nil {
+		return readErr
+	}
+	if localFound && localCfg.Bin == bin {
+		localCfg.Bin = ""
+		localCfg.Protected = false
+		if err = writeConfig(dir, localCfg); err != nil {
+			return err
+		}
+	}
+
+	if jsonOut {
+		printJSONReport(stdout, clientReport{
+			Status:  "ok",
+			Bin:     bin,
+			URL:     cl.binURL(bin),
+			Actions: cl.actions,
+		})
+		return nil
+	}
+	fmt.Fprintf(stdout, "%s %s\n", st.green("deleted"), bin)
+	return nil
+}
+
+// --- bin ---
+
+func binCommand(stdin io.Reader, stdout, stderr io.Writer, hook cli.OnUsageErrorFunc) *cli.Command {
+	cmd := &cli.Command{
+		Name:  "bin",
+		Usage: "manage files inside a bin (upload, info, delete)",
+		Subcommands: []*cli.Command{
+			binUploadCommand(stdin, stdout, stderr, hook),
+			binInfoCommand(stdout, stderr, hook),
+			binDeleteCommand(stdout, stderr, hook),
+		},
+	}
+	cmd.OnUsageError = hook
+	return cmd
+}
+
+func binUploadCommand(stdin io.Reader, stdout, stderr io.Writer, hook cli.OnUsageErrorFunc) *cli.Command {
+	flags := append(settingFlags(),
+		&cli.StringFlag{Name: "bin", Usage: "target bin hash (default: .sandbin.yaml)"},
+		&cli.StringFlag{Name: "path", Usage: "target directory prefix inside the bin"},
+		&cli.StringFlag{Name: "rename", Usage: "target filename when uploading a single file or piped stdin"},
+		&cli.StringFlag{Name: "name", Usage: "target filename when piping stdin"},
+		&cli.BoolFlag{Name: "archive", Usage: "package a single folder into .tar.gz and extract on upload"},
+		&cli.StringSliceFlag{Name: "exclude", Usage: "glob pattern to exclude under --archive (* vs **)"},
+		&cli.BoolFlag{Name: "no-extract", Usage: "store archives as raw files instead of extracting"},
+	)
+	flags = append(flags, commonFlags()...)
+	cmd := &cli.Command{
+		Name:      "upload",
+		Usage:     "upload files, stdin, or an archived folder into an existing bin",
+		ArgsUsage: "[FILES...] or --archive FOLDER",
+		Flags:     flags,
+		Action: func(c *cli.Context) error {
+			return runBinUpload(c, stdin, stdout, stderr)
+		},
+	}
+	cmd.OnUsageError = hook
+	return cmd
+}
+
+func runBinUpload(c *cli.Context, stdin io.Reader, stdout, stderr io.Writer) error {
+	jsonOut := c.Bool("json")
+	var cl *client
+	var bin string
+	var err error
+	defer func() {
+		_ = finishOutcome(err, cl, bin, jsonOut, stdout, stderr)
+	}()
+
+	st, err := newStyler(c.String("color"), jsonOut, stdout)
+	if err != nil {
+		return err
+	}
+
+	archiveMode := c.Bool("archive")
+	excludes := c.StringSlice("exclude")
+	pathFlag := strings.TrimSpace(c.String("path"))
+	renameFlag := strings.TrimSpace(c.String("rename"))
+	nameFlag := strings.TrimSpace(c.String("name"))
+	noExtract := c.Bool("no-extract")
+	args := c.Args().Slice()
+
+	if !archiveMode && len(excludes) > 0 {
+		err = errors.New("--exclude is only valid with --archive")
+		return err
+	}
+	if archiveMode && noExtract {
+		err = errors.New("--no-extract cannot be used with --archive")
+		return err
+	}
+
+	var pathPrefix string
+	if pathFlag != "" && pathFlag != "/" && pathFlag != "." {
+		pathPrefix, err = cleanUploadName(strings.Trim(pathFlag, "/"))
 		if err != nil {
-			return nil, "", err
+			err = fmt.Errorf("--path %q: %v", pathFlag, err)
+			return err
+		}
+	}
+
+	dir, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+	s, err := readSettings(c, dir)
+	if err != nil {
+		return err
+	}
+	if s.apiKey == "" {
+		err = errors.New("no API key: pass --api-key, set SANDBIN_API_KEY or run sandbin init")
+		return err
+	}
+	bin, err = resolveExistingBin(s, c.String("bin"))
+	if err != nil {
+		return err
+	}
+
+	cl, err = newClient(s.base, s.apiKey, s.password)
+	if err != nil {
+		return err
+	}
+	cl.noExtract = noExtract
+
+	if archiveMode {
+		if renameFlag != "" {
+			err = errors.New("--rename cannot be used with --archive")
+			return err
+		}
+		if nameFlag != "" {
+			err = errors.New("--name cannot be used with --archive")
+			return err
+		}
+		if len(args) != 1 {
+			err = errors.New("--archive requires exactly one folder path")
+			return err
+		}
+		folder, ferr := cleanArchiveFolder(args[0])
+		if ferr != nil {
+			err = ferr
+			return err
+		}
+		archivePath, aerr := buildArchive(folder, excludes)
+		if aerr != nil {
+			err = aerr
+			return err
+		}
+		defer os.Remove(archivePath)
+
+		target := "archive.tar.gz"
+		if pathPrefix != "" {
+			target = pathPrefix + "/" + target
+		}
+		created, extracted, uerr := uploadFile(cl, bin, archivePath, target)
+		if uerr != nil {
+			err = uerr
+			return err
+		}
+		if jsonOut {
+			printJSONReport(stdout, clientReport{
+				Status:  "ok",
+				Bin:     bin,
+				URL:     cl.binURL(bin),
+				Actions: cl.actions,
+			})
+			return nil
+		}
+		destURL := cl.binURL(bin)
+		if pathPrefix != "" {
+			destURL = cl.fileURL(bin, pathPrefix) + "/"
+		}
+		fmt.Fprintln(stdout, resultLine(st, created, extracted, destURL))
+		return nil
+	}
+
+	// Single-file or stdin mode.
+	if len(args) == 0 {
+		if !stdinCarriesUpload(stdin) {
+			err = errors.New("no files to upload: pass file paths, --archive <folder>, or pipe stdin with --name")
+			return err
+		}
+		targetName := renameFlag
+		if targetName == "" {
+			targetName = nameFlag
+		} else if nameFlag != "" && nameFlag != renameFlag {
+			err = errors.New("cannot use both --name and --rename with different values")
+			return err
+		}
+		if targetName == "" {
+			err = errors.New("piped stdin requires --name or --rename")
+			return err
+		}
+		cleanedName, cerr := cleanBaseName(targetName)
+		if cerr != nil {
+			err = cerr
+			return err
+		}
+		target := cleanedName
+		if pathPrefix != "" {
+			target = pathPrefix + "/" + cleanedName
+		}
+		body, rerr := readStdin(stdin)
+		if rerr != nil {
+			err = rerr
+			return err
+		}
+		created, extracted, uerr := cl.putFile(bin, target, bytes.NewReader(body))
+		if uerr != nil {
+			err = uerr
+			return err
+		}
+		if jsonOut {
+			printJSONReport(stdout, clientReport{
+				Status:  "ok",
+				Bin:     bin,
+				URL:     cl.binURL(bin),
+				Actions: cl.actions,
+			})
+			return nil
+		}
+		fmt.Fprintln(stdout, resultLine(st, created, extracted, cl.fileURL(bin, target)))
+		return nil
+	}
+
+	if nameFlag != "" {
+		err = errors.New("--name is only for piped stdin; use --rename for a file")
+		return err
+	}
+	if renameFlag != "" && len(args) > 1 {
+		err = errors.New("--rename can only be used when uploading a single file")
+		return err
+	}
+
+	type uploadPair struct {
+		localPath  string
+		targetPath string
+	}
+	pairs := make([]uploadPair, 0, len(args))
+	seen := make(map[string]bool, len(args))
+	for _, src := range args {
+		info, serr := os.Stat(src)
+		if serr != nil {
+			err = serr
+			return err
 		}
 		if info.IsDir() {
-			return nil, "", fmt.Errorf("%s: is a directory, not a file", name)
+			err = fmt.Errorf("%s is a directory; pass --archive to upload a folder", src)
+			return err
 		}
-		if info.Size() > maxBodyBytes {
-			return nil, "", fmt.Errorf("%s: body over 100 MiB", name)
+		base := filepath.Base(src)
+		if renameFlag != "" {
+			base = renameFlag
 		}
-		names = append(names, name)
-	}
-	if nameFlag == "" {
-		return names, "", nil
+		cleanedBase, cerr := cleanBaseName(base)
+		if cerr != nil {
+			err = cerr
+			return err
+		}
+		target := cleanedBase
+		if pathPrefix != "" {
+			target = pathPrefix + "/" + cleanedBase
+		}
+		if seen[target] {
+			err = fmt.Errorf("duplicate target filename %q (single-file upload discards relative paths; use --path or --rename)", target)
+			return err
+		}
+		seen[target] = true
+		pairs = append(pairs, uploadPair{localPath: src, targetPath: target})
 	}
 
-	stdinName, err := cleanUploadName(nameFlag)
-	if err != nil {
-		return nil, "", fmt.Errorf("--name %q: %v", nameFlag, err)
+	var lines []string
+	for _, p := range pairs {
+		created, extracted, uerr := uploadFile(cl, bin, p.localPath, p.targetPath)
+		if uerr != nil {
+			err = uerr
+			return err
+		}
+		lines = append(lines, resultLine(st, created, extracted, cl.fileURL(bin, p.targetPath)))
 	}
-	// --name with a terminal for stdin uploads whatever gets typed, or when nothing is
-	// piped at all an empty file that a rerun would report as a success.
-	if isTerminal(stdin) {
-		return nil, "", fmt.Errorf("--name %q got no stdin: pipe the content in or pass a file argument", nameFlag)
+
+	if jsonOut {
+		printJSONReport(stdout, clientReport{
+			Status:  "ok",
+			Bin:     bin,
+			URL:     cl.binURL(bin),
+			Actions: cl.actions,
+		})
+		return nil
 	}
-	return names, stdinName, nil
+	for _, line := range lines {
+		fmt.Fprintln(stdout, line)
+	}
+	return nil
 }
 
-// cleanUploadName canonicalises an upload name the way the server reads it and refuses what
-// the server would refuse, with the server's own wording, so a bad name fails before a
-// request. The server stays the authority.
+func binInfoCommand(stdout, stderr io.Writer, hook cli.OnUsageErrorFunc) *cli.Command {
+	flags := append(settingFlags(),
+		&cli.StringFlag{Name: "bin", Usage: "target bin hash (default: .sandbin.yaml)"},
+	)
+	flags = append(flags, commonFlags()...)
+	cmd := &cli.Command{
+		Name:      "info",
+		Usage:     "show metadata for a single file in a bin",
+		ArgsUsage: "PATH/TO/FILE.ext",
+		Flags:     flags,
+		Action: func(c *cli.Context) error {
+			return runBinInfo(c, stdout, stderr)
+		},
+	}
+	cmd.OnUsageError = hook
+	return cmd
+}
+
+func runBinInfo(c *cli.Context, stdout, stderr io.Writer) error {
+	jsonOut := c.Bool("json")
+	var cl *client
+	var bin string
+	var err error
+	defer func() {
+		_ = finishOutcome(err, cl, bin, jsonOut, stdout, stderr)
+	}()
+
+	st, err := newStyler(c.String("color"), jsonOut, stdout)
+	if err != nil {
+		return err
+	}
+	args := c.Args().Slice()
+	if len(args) != 1 {
+		err = errors.New("bin info requires exactly one file path")
+		return err
+	}
+	filePath, err := cleanUploadName(args[0])
+	if err != nil {
+		return err
+	}
+
+	dir, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+	s, err := readSettings(c, dir)
+	if err != nil {
+		return err
+	}
+	bin, err = resolveExistingBin(s, c.String("bin"))
+	if err != nil {
+		return err
+	}
+
+	cl, err = newClient(s.base, s.apiKey, s.password)
+	if err != nil {
+		return err
+	}
+
+	info, err := cl.inspectBin(bin)
+	if err != nil {
+		return err
+	}
+	var matched *fileInfo
+	for i := range info.Files {
+		if info.Files[i].Path == filePath {
+			matched = &info.Files[i]
+			break
+		}
+	}
+	if matched == nil {
+		err = fmt.Errorf("file not found: %s", filePath)
+		return err
+	}
+
+	contentType, err := cl.headFile(bin, filePath)
+	if err != nil {
+		return err
+	}
+
+	fileMeta := struct {
+		Path        string `json:"path"`
+		Size        int64  `json:"size"`
+		ContentType string `json:"content_type"`
+		UpdatedAt   string `json:"updated_at"`
+	}{
+		Path:        matched.Path,
+		Size:        matched.Size,
+		ContentType: contentType,
+		UpdatedAt:   matched.UpdatedAt,
+	}
+	if raw, merr := json.Marshal(fileMeta); merr == nil {
+		cl.note("head file "+filePath, raw)
+	}
+
+	if jsonOut {
+		printJSONReport(stdout, clientReport{
+			Status:  "ok",
+			Bin:     bin,
+			URL:     cl.fileURL(bin, filePath),
+			Actions: cl.actions,
+		})
+		return nil
+	}
+
+	fmt.Fprintf(stdout, "%s %s\n", st.bold("path:"), matched.Path)
+	fmt.Fprintf(stdout, "%s %s\n", st.bold("url:"), st.cyan(cl.fileURL(bin, filePath)))
+	fmt.Fprintf(stdout, "%s %d\n", st.bold("size:"), matched.Size)
+	fmt.Fprintf(stdout, "%s %s\n", st.bold("content_type:"), contentType)
+	fmt.Fprintf(stdout, "%s %s\n", st.bold("updated_at:"), matched.UpdatedAt)
+	return nil
+}
+
+func binDeleteCommand(stdout, stderr io.Writer, hook cli.OnUsageErrorFunc) *cli.Command {
+	flags := append(settingFlags(),
+		&cli.StringFlag{Name: "bin", Usage: "target bin hash (default: .sandbin.yaml)"},
+		&cli.BoolFlag{Name: "recursive", Aliases: []string{"r"}, Usage: "recursively delete folders"},
+	)
+	flags = append(flags, commonFlags()...)
+	cmd := &cli.Command{
+		Name:      "delete",
+		Usage:     "delete files or folders from a bin",
+		ArgsUsage: "[-r|--recursive] PATH...",
+		Flags:     flags,
+		Action: func(c *cli.Context) error {
+			return runBinDelete(c, stdout, stderr)
+		},
+	}
+	cmd.OnUsageError = hook
+	return cmd
+}
+
+func runBinDelete(c *cli.Context, stdout, stderr io.Writer) error {
+	jsonOut := c.Bool("json")
+	var cl *client
+	var bin string
+	var err error
+	defer func() {
+		_ = finishOutcome(err, cl, bin, jsonOut, stdout, stderr)
+	}()
+
+	st, err := newStyler(c.String("color"), jsonOut, stdout)
+	if err != nil {
+		return err
+	}
+	args := c.Args().Slice()
+	if len(args) == 0 {
+		err = errors.New("bin delete requires at least one path")
+		return err
+	}
+	recursive := c.Bool("recursive")
+
+	cleaned := make([]string, 0, len(args))
+	for _, raw := range args {
+		name, cerr := cleanDeletePath(raw)
+		if cerr != nil {
+			err = cerr
+			return err
+		}
+		cleaned = append(cleaned, name)
+	}
+
+	dir, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+	s, err := readSettings(c, dir)
+	if err != nil {
+		return err
+	}
+	if s.apiKey == "" {
+		err = errors.New("no API key: pass --api-key, set SANDBIN_API_KEY or run sandbin init")
+		return err
+	}
+	bin, err = resolveExistingBin(s, c.String("bin"))
+	if err != nil {
+		return err
+	}
+
+	cl, err = newClient(s.base, s.apiKey, s.password)
+	if err != nil {
+		return err
+	}
+
+	var removed []string
+	for _, target := range cleaned {
+		var paths []string
+		if recursive {
+			paths, err = cl.deletePaths(bin, target, true)
+			if err != nil {
+				var apiErr *apiError
+				if errors.As(err, &apiErr) && apiErr.status == http.StatusNotFound {
+					paths, err = cl.deletePaths(bin, target, false)
+				}
+			}
+		} else {
+			paths, err = cl.deletePaths(bin, target, false)
+		}
+		if err != nil {
+			return err
+		}
+		removed = append(removed, paths...)
+	}
+
+	if jsonOut {
+		printJSONReport(stdout, clientReport{
+			Status:  "ok",
+			Bin:     bin,
+			URL:     cl.binURL(bin),
+			Actions: cl.actions,
+		})
+		return nil
+	}
+	for _, p := range removed {
+		fmt.Fprintf(stdout, "%s %s\n", st.green("deleted"), cl.fileURL(bin, p))
+	}
+	return nil
+}
+
+// --- helpers ---
+
+func resolveExistingBin(s settings, binFlag string) (string, error) {
+	if binFlag != "" {
+		return cleanBinHash(binFlag)
+	}
+	if s.cfgFound && s.cfg.Bin != "" {
+		return cleanBinHash(s.cfg.Bin)
+	}
+	return "", errors.New("no bin configured: pass --bin <hash> or run sandbin bins create")
+}
+
+func cleanBaseName(raw string) (string, error) {
+	if raw == "" || strings.ContainsAny(raw, "/\\") {
+		return "", fmt.Errorf("invalid filename %q", raw)
+	}
+	return cleanUploadName(raw)
+}
+
 func cleanUploadName(raw string) (string, error) {
 	if raw == "" {
-		return "", errors.New("empty path")
-	}
-	if strings.ContainsRune(raw, '\\') {
-		return "", errors.New("path may not contain backslashes")
-	}
-	for _, r := range raw {
-		if r < 0x20 || r == 0x7f {
-			return "", errors.New("path may not contain control characters")
-		}
+		return "", errors.New("upload name cannot be empty")
 	}
 	if strings.HasPrefix(raw, "/") {
-		return "", errors.New("path must be relative")
+		return "", fmt.Errorf("%q must be a relative path", raw)
 	}
-	// The ".." check has to see the segments the caller wrote, because path.Clean would eat
-	// them along with "./", "//" and a trailing slash.
-	for _, seg := range strings.Split(raw, "/") {
-		if seg == ".." {
-			return "", errors.New("path must not escape the bin")
-		}
+	if strings.ContainsRune(raw, 0) {
+		return "", fmt.Errorf("%q contains a NUL byte", raw)
 	}
-	name := path.Clean(strings.TrimPrefix(raw, "./"))
-	if name == "." || name == "" {
-		return "", errors.New("empty path")
+	cleaned := path.Clean(strings.ReplaceAll(raw, "\\", "/"))
+	if cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, "../") {
+		return "", fmt.Errorf("%q escapes the bin", raw)
 	}
-	// The limit is measured on the cleaned name because that is what the server receives:
-	// a "./" prefix must not eat into it here and not there.
-	if len(name) > maxPathLen {
-		return "", errors.New("path too long")
+	if len(cleaned) > maxPathLen {
+		return "", fmt.Errorf("%q exceeds %d bytes", raw, maxPathLen)
 	}
-	if segs := strings.Split(name, "/"); len(segs) > maxPathSegs {
-		return "", errors.New("path has too many segments")
+	if strings.Count(cleaned, "/")+1 > maxPathSegs {
+		return "", fmt.Errorf("%q exceeds %d path segments", raw, maxPathSegs)
 	}
-	return name, nil
+	return cleaned, nil
 }
 
-// cleanMetadata refuses a title or description the way the server refuses it, with the
-// server's own wording, so a bad flag fails before a request. Bytes are what the cap counts,
-// and a value typed into argv can carry a newline the transport would never carry.
+func cleanDeletePath(raw string) (string, error) {
+	trimmed := strings.TrimSuffix(raw, "/")
+	if trimmed == "" || trimmed == "." {
+		return "", fmt.Errorf("%q must name a file or folder", raw)
+	}
+	return cleanUploadName(trimmed)
+}
+
 func cleanMetadata(name, raw string, maxBytes int) error {
+	if raw == "" {
+		return nil
+	}
+	if !utf8.ValidString(raw) {
+		return fmt.Errorf("%s is not valid UTF-8", name)
+	}
 	if len(raw) > maxBytes {
 		return fmt.Errorf("%s over %d bytes", name, maxBytes)
 	}
 	for _, r := range raw {
 		if r < 0x20 || r == 0x7f {
-			return fmt.Errorf("%s may not contain control characters", name)
+			return fmt.Errorf("%s contains control characters", name)
 		}
 	}
 	return nil
 }
 
-// cleanBinHash accepts a --bin hash, and tolerates the "/abc1234/" shape a created bin was
-// printed as.
-// shortcut: --bin names a hash, not a full URL; paste the hash, not the printed line.
 func cleanBinHash(raw string) (string, error) {
-	notABin := fmt.Errorf("--bin %q is not a bin hash", raw)
-	hash := strings.Trim(raw, "/")
-	if hash == "" || hash == "." || hash == ".." || strings.Contains(hash, "/") {
-		return "", notABin
+	if len(raw) != 8 {
+		return "", fmt.Errorf("bin %q must be 8 hex characters", raw)
 	}
-	for _, r := range hash {
-		if r < 0x20 || r == 0x7f {
-			return "", notABin
+	for _, r := range raw {
+		if (r < '0' || r > '9') && (r < 'a' || r > 'f') {
+			return "", fmt.Errorf("bin %q must be 8 lowercase hex characters", raw)
 		}
 	}
-	return hash, nil
+	return raw, nil
 }
 
-// cleanArchiveFolder cleans the --archive folder name the way an upload name is cleaned and
-// insists it names an existing directory relative to the current directory: the base path
-// of a bin must name a folder, so "." and "./" and absolute paths are refused.
 func cleanArchiveFolder(raw string) (string, error) {
-	if raw == "" || strings.HasPrefix(raw, "/") || path.Clean(raw) == "." {
-		return "", errors.New("--archive names a folder")
+	if raw == "" {
+		return "", errors.New("--archive requires a folder path")
 	}
-	name, err := cleanUploadName(raw)
-	if err != nil {
-		return "", fmt.Errorf("--archive %q: %v", raw, err)
-	}
-	info, err := os.Stat(name)
+	info, err := os.Stat(raw)
 	if err != nil {
 		return "", err
 	}
 	if !info.IsDir() {
-		return "", fmt.Errorf("%s is not a directory", name)
+		return "", fmt.Errorf("%s is not a directory", raw)
 	}
-	return name, nil
+	return raw, nil
 }
 
-// buildArchive walks the folder with filepath.WalkDir, which is lexicographic so runs are
-// deterministic, and refuses everything the server would refuse anyway: non-regular
-// entries, files over the 100 MiB body cap, more than the 1000 entries an archive may hold,
-// more total bytes than an extraction may unpack, entry paths the server's cleanPath would
-// refuse, and a folder that holds no files at all. What survives goes into a fresh
-// os.CreateTemp .tar.gz whose entries carry the folder's relative path verbatim, so the
-// bin's paths come out exactly folder-relative. The archive file itself is capped at
-// 100 MiB, the cap every PUT body obeys. On any failure the temp file is already removed;
-// the caller removes it on success.
-func buildArchive(folder string) (name string, err error) {
-	tmp, err := os.CreateTemp("", "sandbin-archive-*.tar.gz")
-	if err != nil {
-		return "", err
-	}
-	tmpName := tmp.Name()
-	defer func() {
-		if err != nil || name != tmpName {
-			os.Remove(tmpName)
-		}
-	}()
-
-	var files, total int64
-	gz := gzip.NewWriter(tmp)
-	tw := tar.NewWriter(gz)
-	err = filepath.WalkDir(folder, func(p string, d fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		if d.IsDir() {
-			return nil // a bin's directories are path prefixes, not stored entries
-		}
-		entry := filepath.ToSlash(p)
-		if !d.Type().IsRegular() {
-			return fmt.Errorf("%s is not a regular file", entry)
-		}
-		if _, err := cleanUploadName(entry); err != nil {
-			return fmt.Errorf("%s: %v", entry, err)
-		}
-		info, err := d.Info()
-		if err != nil {
-			return err
-		}
-		if info.Size() > maxBodyBytes {
-			return fmt.Errorf("%s is over 100 MiB", entry)
-		}
-		files++
-		if files > maxArchiveEntries {
-			return errors.New("folder has over 1000 files")
-		}
-		total += info.Size()
-		if total > maxExtractTotal {
-			return errors.New("folder unpacks over 512 MiB")
-		}
-		hdr := &tar.Header{Name: entry, Typeflag: tar.TypeReg, Mode: int64(info.Mode().Perm()), Size: info.Size(), ModTime: info.ModTime()}
-		if err := tw.WriteHeader(hdr); err != nil {
-			return err
-		}
-		f, err := os.Open(p)
-		if err != nil {
-			return err
-		}
-		defer f.Close()
-		_, err = io.Copy(tw, f)
-		return err
-	})
-	if err != nil {
-		return "", err
-	}
-	if files == 0 {
-		return "", errors.New("folder contains no files")
-	}
-	if err := tw.Close(); err != nil {
-		return "", err
-	}
-	if err := gz.Close(); err != nil {
-		return "", err
-	}
-	info, err := tmp.Stat()
-	if err != nil {
-		return "", err
-	}
-	if err := tmp.Close(); err != nil {
-		return "", err
-	}
-	if info.Size() > maxBodyBytes {
-		return "", errors.New("archive is over 100 MiB")
-	}
-	name = tmpName
-	return name, nil
-}
-
-// uploadFile PUTs one local file under the bin.
-func uploadFile(c *client, bin, name string) (bool, int, error) {
-	f, err := os.Open(name)
+func uploadFile(c *client, bin, localPath, targetName string) (bool, int, error) {
+	f, err := os.Open(localPath)
 	if err != nil {
 		return false, 0, err
 	}
 	defer f.Close()
-	return c.putFile(bin, name, f)
+	return c.putFile(bin, targetName, f)
 }
 
-// readStdin takes the piped-in body, capped at the same 100 MiB the server enforces.
 func readStdin(stdin io.Reader) ([]byte, error) {
 	body, err := io.ReadAll(io.LimitReader(stdin, maxBodyBytes+1))
 	if err != nil {
@@ -1278,25 +1586,18 @@ func readStdin(stdin io.Reader) ([]byte, error) {
 	return body, nil
 }
 
-// resultLine is what one upload adds to stdout. An archive answer carries its created
-// and replaced counts, and the run says how many files the server unpacked and where
-// they live; the file URL it names is the archive's, and the extracted files sit under
-// the archive name's directory in the bin.
-func resultLine(created bool, extracted int, url string) string {
+func resultLine(st styler, created bool, extracted int, url string) string {
 	if extracted > 0 {
-		return fmt.Sprintf("extracted %d files into %s", extracted, url)
+		return fmt.Sprintf("%s %d files into %s", st.green("extracted"), extracted, url)
 	}
 	if created {
-		return "created " + url
+		return st.green("created") + " " + url
 	}
-	return "updated " + url
+	return st.cyan("updated") + " " + url
 }
 
-// isTerminal reports whether stdin is an interactive terminal instead of a pipe or a
-// redirected file. A character device such as /dev/null reads as a terminal here, which is
-// the honest answer: it carries no upload.
-func isTerminal(stdin io.Reader) bool {
-	f, ok := stdin.(interface{ Stat() (os.FileInfo, error) })
+func isTerminal(stream any) bool {
+	f, ok := stream.(interface{ Stat() (os.FileInfo, error) })
 	if !ok {
 		return false
 	}
@@ -1304,9 +1605,6 @@ func isTerminal(stdin io.Reader) bool {
 	return err == nil && info.Mode()&os.ModeCharDevice != 0
 }
 
-// stdinCarriesUpload reports whether the run was handed something that could hold an upload
-// on stdin. A run handed no reader at all — which only the tests do, since main always
-// hands over os.Stdin — was handed nothing.
 func stdinCarriesUpload(stdin io.Reader) bool {
 	return stdin != nil && !isTerminal(stdin)
 }

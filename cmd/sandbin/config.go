@@ -21,6 +21,7 @@ const (
 // bin password stays env-only, as before. A field this project does not have is left
 // out of the file rather than written empty.
 type clientConfig struct {
+	Root      bool   `yaml:"root,omitempty"`
 	URL       string `yaml:"sandbin_url,omitempty"`
 	APIKey    string `yaml:"api_key,omitempty"`
 	Bin       string `yaml:"bin,omitempty"`
@@ -46,6 +47,69 @@ func readConfig(dir string) (clientConfig, bool, error) {
 		return clientConfig{}, false, fmt.Errorf("config file %s: %v", path, err)
 	}
 	return cfg, true, nil
+}
+
+// readInheritedConfig walks from startDir up to the filesystem root, stopping after
+// reading a .sandbin.yaml with root: true. Closer directories take precedence per field,
+// and bin/protected are not inherited from a parent whose effective sandbin_url differs
+// from a closer child's sandbin_url. Unreadable or invalid YAML at any visited level
+// fails immediately.
+func readInheritedConfig(startDir string) (clientConfig, bool, error) {
+	dir := filepath.Clean(startDir)
+	var chain []clientConfig
+	for {
+		cfg, found, err := readConfig(dir)
+		if err != nil {
+			return clientConfig{}, false, err
+		}
+		if found {
+			chain = append(chain, cfg)
+			if cfg.Root {
+				break
+			}
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			break
+		}
+		dir = parent
+	}
+	if len(chain) == 0 {
+		return clientConfig{}, false, nil
+	}
+
+	var merged clientConfig
+	merged.Root = chain[0].Root
+	for _, c := range chain {
+		if merged.URL == "" && c.URL != "" {
+			merged.URL = c.URL
+		}
+		if merged.APIKey == "" && c.APIKey != "" {
+			merged.APIKey = c.APIKey
+		}
+	}
+
+	// Inherit bin and protected together from the closest config whose effective
+	// sandbin_url does not conflict with merged.URL.
+	for i, c := range chain {
+		if c.Bin == "" {
+			continue
+		}
+		effURL := ""
+		for _, anc := range chain[i:] {
+			if anc.URL != "" {
+				effURL = anc.URL
+				break
+			}
+		}
+		if effURL != "" && merged.URL != "" && effURL != merged.URL {
+			continue
+		}
+		merged.Bin = c.Bin
+		merged.Protected = c.Protected
+		break
+	}
+	return merged, true, nil
 }
 
 // writeConfig replaces .sandbin.yaml by renaming a temp file written in the same

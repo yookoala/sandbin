@@ -334,11 +334,9 @@ func (c *client) deletePaths(bin, name string, folder bool) ([]string, error) {
 	return answer.Deleted, nil
 }
 
-// patchBinMeta PATCHes /api/bins/{bin} with a JSON body carrying only the fields the
-// run named: a nil value says nothing about that field, an empty one clears it. The
-// answer is the bin's row as it now stands, which this client does not read: all it
-// needs is that the write took.
-func (c *client) patchBinMeta(bin string, title, description *string) error {
+// patchBin PATCHes /api/bins/{bin} with a JSON body carrying only the fields the
+// run named: a nil value leaves that field unchanged, an empty string clears it.
+func (c *client) patchBin(bin string, title, description, password *string) (binInfo, error) {
 	fields := map[string]string{}
 	if title != nil {
 		fields["title"] = *title
@@ -346,11 +344,40 @@ func (c *client) patchBinMeta(bin string, title, description *string) error {
 	if description != nil {
 		fields["description"] = *description
 	}
+	if password != nil {
+		fields["password"] = *password
+	}
 	body, err := json.Marshal(fields)
 	if err != nil {
-		return err
+		return binInfo{}, err
 	}
 	req, err := http.NewRequest(http.MethodPatch, c.base.String()+"/api/bins/"+bin, bytes.NewReader(body))
+	if err != nil {
+		return binInfo{}, err
+	}
+	req.Header.Set(apiKeyHeader, c.apiKey)
+	req.Header.Set("Content-Type", "application/json")
+	if c.password != "" {
+		req.SetBasicAuth(bin, c.password)
+	}
+	status, _, answer, err := c.do(req)
+	c.note("edit bin "+bin, answer)
+	if err != nil {
+		return binInfo{}, err
+	}
+	if status != http.StatusOK {
+		return binInfo{}, fmt.Errorf("%s: unexpected status %d", req.URL, status)
+	}
+	var updated binJSON
+	if err := json.Unmarshal(answer, &updated); err != nil {
+		return binInfo{}, fmt.Errorf("%s: server answered %q", req.URL, strings.TrimSpace(string(answer)))
+	}
+	return updated.info(), nil
+}
+
+// deleteBin DELETEs /api/bins/{bin} with X-API-Key.
+func (c *client) deleteBin(bin string) error {
+	req, err := http.NewRequest(http.MethodDelete, c.base.String()+"/api/bins/"+bin, nil)
 	if err != nil {
 		return err
 	}
@@ -358,8 +385,8 @@ func (c *client) patchBinMeta(bin string, title, description *string) error {
 	if c.password != "" {
 		req.SetBasicAuth(bin, c.password)
 	}
-	status, _, body, err := c.do(req)
-	c.note("set the bin title and description", body)
+	status, _, answer, err := c.do(req)
+	c.note("delete bin "+bin, answer)
 	if err != nil {
 		return err
 	}
@@ -367,6 +394,44 @@ func (c *client) patchBinMeta(bin string, title, description *string) error {
 		return fmt.Errorf("%s: unexpected status %d", req.URL, status)
 	}
 	return nil
+}
+
+// headFile sends HEAD /{bin}/{name}?raw=1 to inspect the stored file's Content-Type
+// without downloading its body.
+func (c *client) headFile(bin, name string) (string, error) {
+	u, err := url.Parse(c.fileURL(bin, name))
+	if err != nil {
+		return "", err
+	}
+	u.RawQuery = "raw=1"
+	req, err := http.NewRequest(http.MethodHead, u.String(), nil)
+	if err != nil {
+		return "", err
+	}
+	if c.password != "" {
+		req.SetBasicAuth(bin, c.password)
+	}
+	_, headers, _, err := c.do(req)
+	if err != nil {
+		return "", err
+	}
+	return headers.Get("Content-Type"), nil
+}
+
+// ping GETs /api/health without an API key and returns the round-trip latency.
+func (c *client) ping() (time.Duration, error) {
+	req, err := http.NewRequest(http.MethodGet, c.base.String()+"/api/health", nil)
+	if err != nil {
+		return 0, err
+	}
+	start := time.Now()
+	_, _, body, err := c.do(req)
+	elapsed := time.Since(start)
+	c.note("ping server", body)
+	if err != nil {
+		return 0, err
+	}
+	return elapsed, nil
 }
 
 // inspectBin GETs /api/bins/{bin} once and returns the full inspection the server
