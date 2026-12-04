@@ -26,7 +26,7 @@ podman run -d \
   ghcr.io/yookoala/sandbin:latest
 ```
 
-The env file is the `SANDBIN_API_KEY` setting [Running the server](sandbin-serve.md) describes,
+The env file is the `SANDBIN_API_KEY` setting [Running the server](server-serve.md) describes,
 kept mode `0600` like a password. Pull `:{{ .Instance.Tag }}` instead of `:latest` to pin the container to a
 named release. The quadlet unit under *Running as Systemd Service* looks for
 `localhost/sandbin:latest`; point its `Image=` line at `ghcr.io/yookoala/sandbin:latest` to run
@@ -46,7 +46,7 @@ cd sandbin
 
 The image build is hermetic two stages: `golang:1.26-alpine` builds, `alpine:3.22` runs, so the
 host needs nothing but podman — unlike the source build of the binaries, this does not need Go
-installed (see [Running the server](sandbin-serve.md)).
+installed (see [Running the server](server-serve.md)).
 
 ### Running
 

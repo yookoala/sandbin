@@ -45,13 +45,13 @@ type docSet struct {
 var docSets = []docSet{
 	{
 		title:   "sandbin-server: the server",
-		summary: "sandbin.html",
-		pages:   []string{"sandbin-serve.html", "sandbin-podman.html", "sandbin-api.html", "sandbin-ip-blocking.html"},
+		summary: "server.html",
+		pages:   []string{"server-serve.html", "server-podman.html", "server-api.html", "server-ip-blocking.html"},
 	},
 	{
 		title:   "sandbin: the client",
-		summary: "sandbin-client.html",
-		pages:   []string{"sandbin-client-init.html", "sandbin-client-upload.html", "sandbin-client-skill.html"},
+		summary: "client.html",
+		pages:   []string{"client-init.html", "client-upload.html", "client-skill.html"},
 	},
 }
 
@@ -73,7 +73,7 @@ const (
 const docExtensions = parser.Tables | parser.FencedCode | parser.Strikethrough | parser.NoIntraEmphasis |
 	parser.SpaceHeadings | parser.DefinitionLists | parser.BackslashLineBreak
 
-// docsPages maps each hosted name ("sandbin.html") to its rendered page. Every name is looked
+// docsPages maps each hosted name ("server.html") to its rendered page. Every name is looked
 // up whole, so no request path is ever joined onto anything.
 var docsPages = buildDocsPages()
 

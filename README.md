@@ -34,7 +34,7 @@ make                                                 # -> dist/sandbin-server an
 SANDBIN_API_KEY=your-key ./dist/sandbin-server serve # listens on :8080
 ```
 
-Flags, the API key settings, and version stamping: [Running the server](docs/usages/sandbin-serve.md).
+Flags, the API key settings, and version stamping: [Running the server](docs/usages/server-serve.md).
 
 </details>
 
@@ -47,7 +47,7 @@ docker run -d -p 8080:8080 -v sandbin-data:/data -e SANDBIN_API_KEY=your-key ghc
 ```
 
 Podman (the documented home of the image), the `0600` env-file for the key, quadlet services,
-and building from source: [Running with podman](docs/usages/sandbin-podman.md).
+and building from source: [Running with podman](docs/usages/server-podman.md).
 
 </details>
 
@@ -69,19 +69,19 @@ curl -fsSL http://your-server:8080/skills/sandbin-preview/install.sh | bash
 It installs the agent skill and its `sandbin` binary into
 `$HOME/.agents/skills/sandbin-preview`, and at a terminal asks for the API key once, saving it
 and the server address into that directory's `.sandbin.yaml`. Details:
-[the client docs](docs/usages/sandbin-client.md).
+[the client docs](docs/usages/client.md).
 
 ## Documentation
 
 Usage docs come in two sets, each with its own summary and content table:
 
-- **[docs/usages/sandbin.md](docs/usages/sandbin.md)** — the server: running it, the HTTP API,
+- **[docs/usages/server.md](docs/usages/server.md)** — the server: running it, the HTTP API,
   the API key lockout, running it with podman, managing blocked addresses.
-- **[docs/usages/sandbin-client.md](docs/usages/sandbin-client.md)** — the client: uploading and
+- **[docs/usages/client.md](docs/usages/client.md)** — the client: uploading and
   deleting previews, pointing it at a server, and the agent skill + one-line installer.
 
 A running server hosts these same pages under `/docs`: the hub at `/docs/`, the two summaries at
-`/docs/sandbin.html` and `/docs/sandbin-client.html`, and every page each set covers at its own
+`/docs/server.html` and `/docs/client.html`, and every page each set covers at its own
 `/docs/<name>.html`.
 
 An agent learns the client from the skill the Quick start installed; it can also be fetched

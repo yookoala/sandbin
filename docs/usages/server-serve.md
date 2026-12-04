@@ -2,8 +2,8 @@
 
 This page covers the machine side of a Sandbin instance: getting the source, building the
 binaries, and running the `serve` subcommand. What the server answers on its port is [the API
-page](sandbin-api.md); the blocking machinery behind bad keys is [IP Address
-Blocking](sandbin-ip-blocking.md); running under podman is [the podman page](sandbin-podman.md).
+page](server-api.md); the blocking machinery behind bad keys is [IP Address
+Blocking](server-ip-blocking.md); running under podman is [the podman page](server-podman.md).
 
 ## Download the source
 
@@ -65,8 +65,8 @@ export SANDBIN_API_KEY=your-key
 The flag wins over the variable, and with neither set the server refuses to start. This key is
 what every key-checked request — the `POST` and `GET` on `/api/bins`, `PATCH` and `DELETE` on
 `/api/bins/{hash}`, `POST /api/key`, and file `PUT` and `DELETE` — must present in `X-API-Key`
-(see [the API page](sandbin-api.md)); a wrong one answers `403` and charges the address to the
-[block table](sandbin-ip-blocking.md).
+(see [the API page](server-api.md)); a wrong one answers `403` and charges the address to the
+[block table](server-ip-blocking.md).
 
 The rest of `serve`'s core settings are flags with environment fallbacks:
 
@@ -75,16 +75,16 @@ The rest of `serve`'s core settings are flags with environment fallbacks:
 | `--api-key` | `$SANDBIN_API_KEY` | the write key every key-checked request must present |
 | `--db` | `sandbin.db` | the sqlite file holding every bin and file |
 | `--addr` | `:8080` | the address to listen on |
-| `--socket` | `$SANDBIN_SOCKET`, else the `--db` path plus `.sock` — on the defaults, `sandbin.db.sock` | the control socket the `ip` family drives (see [IP Address Blocking](sandbin-ip-blocking.md)) |
-| `--trusted-proxy` | `$SANDBIN_TRUSTED_PROXIES` | proxy addresses and CIDRs whose `X-Forwarded-For` is believed (see [Trusted proxies](sandbin-ip-blocking.md#trusted-proxies)) |
+| `--socket` | `$SANDBIN_SOCKET`, else the `--db` path plus `.sock` — on the defaults, `sandbin.db.sock` | the control socket the `ip` family drives (see [IP Address Blocking](server-ip-blocking.md)) |
+| `--trusted-proxy` | `$SANDBIN_TRUSTED_PROXIES` | proxy addresses and CIDRs whose `X-Forwarded-For` is believed (see [Trusted proxies](server-ip-blocking.md#trusted-proxies)) |
 | `--trusted-proxy-file` | `$SANDBIN_TRUSTED_PROXIES_FILE` | the same proxy list, one entry per line in a file |
 
 Beyond a missing API key, the server exits when a trusted-proxy value cannot be read or when
 another serve already answers on its control socket.
 
 Every serve also answers `GET /api/health` with a JSON status object — the liveness probe
-containers use, needing no key and charging nothing (see [the API page](sandbin-api.md) and
-[Running with podman](sandbin-podman.md)). On the built-in default address:
+containers use, needing no key and charging nothing (see [the API page](server-api.md) and
+[Running with podman](server-podman.md)). On the built-in default address:
 
 ```sh
 curl http://127.0.0.1:8080/api/health
@@ -97,4 +97,4 @@ curl http://127.0.0.1:8080/api/health
 The CLI names its verb: `serve` runs the server and `help` prints the usage. A bare `sandbin`,
 `sandbin help` and `--help` print that usage on stdout and exit 0; an unknown verb answers
 `No help topic for 'x'` on stderr and exits 1. The `ip` family inspects and lifts API key
-blocks and belongs to the blocking machinery: see [IP Address Blocking](sandbin-ip-blocking.md).
+blocks and belongs to the blocking machinery: see [IP Address Blocking](server-ip-blocking.md).

@@ -24,7 +24,7 @@ When the machine has Go the installer also builds the client binary into the ski
 the build is pinned to the serving server's own release: on a plain `vMAJOR.MINOR.PATCH`
 release, installer, server and built client share one version string end to end, and the built
 client's `--version` names that tag alone because the tag travels inside the downloaded module
-zip; [Running the server](sandbin-serve.md) explains how that stamping works. Otherwise the pin
+zip; [Running the server](server-serve.md) explains how that stamping works. Otherwise the pin
 is `@latest`, which resolves to the newest published tag. Without Go, or if that install fails,
 the installer says so, exits 0 anyway, and the skill builds the client on first use instead.
 

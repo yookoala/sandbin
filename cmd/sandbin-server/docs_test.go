@@ -17,28 +17,28 @@ import (
 
 // wantDocPages are the nine hosted pages, named after the embedded usage files.
 var wantDocPages = []string{
-	"sandbin.html",
-	"sandbin-serve.html",
-	"sandbin-podman.html",
-	"sandbin-api.html",
-	"sandbin-ip-blocking.html",
-	"sandbin-client.html",
-	"sandbin-client-init.html",
-	"sandbin-client-upload.html",
-	"sandbin-client-skill.html",
+	"server.html",
+	"server-serve.html",
+	"server-podman.html",
+	"server-api.html",
+	"server-ip-blocking.html",
+	"client.html",
+	"client-init.html",
+	"client-upload.html",
+	"client-skill.html",
 }
 
 // wantDocTitles is each page's title, taken from the file's H1.
 var wantDocTitles = map[string]string{
-	"sandbin.html":               "sandbin — usage documentation",
-	"sandbin-serve.html":         "Running the server",
-	"sandbin-api.html":           "The HTTP API",
-	"sandbin-ip-blocking.html":   "IP Address Blocking",
-	"sandbin-podman.html":        "Running with podman",
-	"sandbin-client.html":        "sandbin — usage documentation",
-	"sandbin-client-init.html":   "Building and Config",
-	"sandbin-client-upload.html": "Upload previews with sandbin",
-	"sandbin-client-skill.html":  "Using this instance with Agent skill",
+	"server.html":             "sandbin — usage documentation",
+	"server-serve.html":       "Running the server",
+	"server-api.html":         "The HTTP API",
+	"server-ip-blocking.html": "IP Address Blocking",
+	"server-podman.html":      "Running with podman",
+	"client.html":             "sandbin — usage documentation",
+	"client-init.html":        "Building and Config",
+	"client-upload.html":      "Upload previews with sandbin",
+	"client-skill.html":       "Using this instance with Agent skill",
 }
 
 // hrefRE picks every href out of a served page.
@@ -289,9 +289,9 @@ func TestDocsPagesFillTheViewportAndEndInFooter(t *testing.T) {
 func TestDocsHeadingSlugIDs(t *testing.T) {
 	h := newTestServer(t, "test-key")
 
-	rec := get(t, h, "/docs/sandbin-ip-blocking.html")
+	rec := get(t, h, "/docs/server-ip-blocking.html")
 	if rec.Code != http.StatusOK {
-		t.Fatalf("GET /docs/sandbin-ip-blocking.html = %d", rec.Code)
+		t.Fatalf("GET /docs/server-ip-blocking.html = %d", rec.Code)
 	}
 	if !strings.Contains(rec.Body.String(), "id=\"trusted-proxies\"") {
 		t.Errorf("IP Address Blocking page has no id=\"trusted-proxies\" for its Trusted proxies heading:\n%s", rec.Body.String())
@@ -325,7 +325,7 @@ func TestDocsHeadingSlugIDs(t *testing.T) {
 // real tables, and the fenced code blocks as pre/code.
 func TestDocsSummaryTablesRender(t *testing.T) {
 	h := newTestServer(t, "test-key")
-	for _, name := range []string{"sandbin.html", "sandbin-client.html"} {
+	for _, name := range []string{"server.html", "client.html"} {
 		body := get(t, h, "/docs/"+name).Body.String()
 		if !strings.Contains(body, "<table") {
 			t.Errorf("%s renders no <table>:\n%s", name, body)
@@ -334,7 +334,7 @@ func TestDocsSummaryTablesRender(t *testing.T) {
 			t.Errorf("%s renders no table cells:\n%s", name, body)
 		}
 	}
-	body := get(t, h, "/docs/sandbin-api.html").Body.String()
+	body := get(t, h, "/docs/server-api.html").Body.String()
 	if !strings.Contains(body, "<pre><code") {
 		t.Errorf("the API page renders no fenced code block:\n%s", body)
 	}
@@ -404,14 +404,14 @@ func TestDocsLinksAreRewrittenToHTML(t *testing.T) {
 		}
 	}
 
-	server := get(t, h, "/docs/sandbin.html").Body.String()
+	server := get(t, h, "/docs/server.html").Body.String()
 	for _, want := range []string{
-		"href=\"sandbin-client.html\"",
-		"href=\"sandbin-ip-blocking.html#trusted-proxies\"",
-		"href=\"sandbin-serve.html\"",
-		"href=\"sandbin-api.html\"",
+		"href=\"client.html\"",
+		"href=\"server-ip-blocking.html#trusted-proxies\"",
+		"href=\"server-serve.html\"",
+		"href=\"server-api.html\"",
 		// The server summary's Beyond the API pointer carries the skill page's new title.
-		"<a href=\"sandbin-client-skill.html\">Using this instance\nwith Agent skill</a>",
+		"<a href=\"client-skill.html\">Using this instance\nwith Agent skill</a>",
 	} {
 		if !strings.Contains(server, want) {
 			t.Errorf("the server summary does not carry %q in:\n%s", want, server)
@@ -419,11 +419,11 @@ func TestDocsLinksAreRewrittenToHTML(t *testing.T) {
 	}
 
 	// The client summary's table rows are the new set, in the new order, with the new titles.
-	client := get(t, h, "/docs/sandbin-client.html").Body.String()
+	client := get(t, h, "/docs/client.html").Body.String()
 	rows := []string{
-		"<a href=\"sandbin-client-init.html\">Building and Config</a>",
-		"<a href=\"sandbin-client-upload.html\">Upload previews with sandbin</a>",
-		"<a href=\"sandbin-client-skill.html\">Using this instance with Agent skill</a>",
+		"<a href=\"client-init.html\">Building and Config</a>",
+		"<a href=\"client-upload.html\">Upload previews with sandbin</a>",
+		"<a href=\"client-skill.html\">Using this instance with Agent skill</a>",
 	}
 	at := -1
 	for _, want := range rows {
@@ -444,7 +444,7 @@ func TestDocsLinksAreRewrittenToHTML(t *testing.T) {
 // rule with its Trusted proxies section, and the control socket machinery both old pages held.
 func TestDocsIPBlockingPageMergesBothMachineries(t *testing.T) {
 	h := newTestServer(t, "test-key")
-	body := get(t, h, "/docs/sandbin-ip-blocking.html").Body.String()
+	body := get(t, h, "/docs/server-ip-blocking.html").Body.String()
 	for _, want := range []string{
 		"<title>IP Address Blocking</title>",
 		"id=\"trusted-proxies\"",
@@ -469,7 +469,7 @@ func TestDocsIPBlockingPageMergesBothMachineries(t *testing.T) {
 // of the old localhost placeholders.
 func TestDocsAPIPageIsSwaggerStyle(t *testing.T) {
 	h := newTestServer(t, "test-key")
-	body := get(t, h, "/docs/sandbin-api.html").Body.String()
+	body := get(t, h, "/docs/server-api.html").Body.String()
 	for _, want := range []string{
 		"<h2 id=\"conventions\">Conventions</h2>",
 		"<code>export API_KEY=your-key</code>",
@@ -529,7 +529,7 @@ func TestDocsAPIPageIsSwaggerStyle(t *testing.T) {
 // with, and the sentence that keeps bin-content paths out of the document.
 func TestDocsOpenAPIDocSection(t *testing.T) {
 	h := newTestServer(t, "test-key")
-	body := get(t, h, "/docs/sandbin-api.html").Body.String()
+	body := get(t, h, "/docs/server-api.html").Body.String()
 	for _, want := range []string{
 		"id=\"" + githubSlugForTest("/openapi.json — the machine-readable API document") + "\"",
 		"It needs no API key and charges nothing",
@@ -548,7 +548,7 @@ func TestDocsOpenAPIDocSection(t *testing.T) {
 // request's own host and scheme, and the sentence pointing at the machine-readable document.
 func TestDocsAPIIndexSection(t *testing.T) {
 	h := newTestServer(t, "test-key")
-	body := get(t, h, "/docs/sandbin-api.html").Body.String()
+	body := get(t, h, "/docs/server-api.html").Body.String()
 	for _, want := range []string{
 		"id=\"" + githubSlugForTest("/api — the API index") + "\"",
 		"needs no API key, charges nothing, and answers even while the requesting address is blocked",
@@ -584,7 +584,7 @@ func TestDocsNoRetiredSpellings(t *testing.T) {
 // retired in favour of a 200 that answers {"status":"ok"}.
 func TestDocsEnvelopeSectionNamesBoth404s(t *testing.T) {
 	h := newTestServer(t, "test-key")
-	body := get(t, h, "/docs/sandbin-api.html").Body.String()
+	body := get(t, h, "/docs/server-api.html").Body.String()
 	for _, want := range []string{
 		"<code>API endpoint not found</code>",
 		"<code>bin not found</code>",
@@ -602,7 +602,7 @@ func TestDocsEnvelopeSectionNamesBoth404s(t *testing.T) {
 // --version section gone from it.
 func TestDocsServePageCarriesTheCoreSettings(t *testing.T) {
 	h := newTestServer(t, "test-key")
-	body := get(t, h, "/docs/sandbin-serve.html").Body.String()
+	body := get(t, h, "/docs/server-serve.html").Body.String()
 	tag := installPin()
 	ref := version.SemverTag(version.EmbeddedTag())
 	if ref == "" {
@@ -641,7 +641,7 @@ func TestDocsServePageCarriesTheCoreSettings(t *testing.T) {
 // brace pair, with the sentence that explains that escape still naming it.
 func TestDocsPodmanPagePutsPublishedImageFirst(t *testing.T) {
 	h := newTestServer(t, "test-key")
-	body := get(t, h, "/docs/sandbin-podman.html").Body.String()
+	body := get(t, h, "/docs/server-podman.html").Body.String()
 	for _, want := range []string{
 		"<title>Running with podman</title>",
 		"<h1 id=\"running-with-podman\">Running with podman</h1>",
@@ -678,17 +678,17 @@ func TestDocsPodmanPagePutsPublishedImageFirst(t *testing.T) {
 // summary table links the merged page where the two old rows stood.
 func TestDocsSummaryPageOwnsTheRobotsSentence(t *testing.T) {
 	h := newTestServer(t, "test-key")
-	summary := get(t, h, "/docs/sandbin.html").Body.String()
+	summary := get(t, h, "/docs/server.html").Body.String()
 	for _, want := range []string{
 		"<h2 id=\"beyond-the-api\">Beyond the API</h2>",
 		"a two-line file asking",
-		"href=\"sandbin-ip-blocking.html#trusted-proxies\"",
+		"href=\"server-ip-blocking.html#trusted-proxies\"",
 	} {
 		if !strings.Contains(summary, want) {
 			t.Errorf("the server summary misses %q in:\n%s", want, summary[:min(len(summary), 400)])
 		}
 	}
-	api := get(t, h, "/docs/sandbin-api.html").Body.String()
+	api := get(t, h, "/docs/server-api.html").Body.String()
 	if strings.Contains(api, "a two-line file asking") {
 		t.Error("the API page still carries the robots behaviour sentence")
 	}
@@ -698,7 +698,7 @@ func TestDocsSummaryPageOwnsTheRobotsSentence(t *testing.T) {
 // groups the decision settled, in order, each carrying its decided H3 subsections.
 func TestDocsClientInitPageCarriesTheMergedSetup(t *testing.T) {
 	h := newTestServer(t, "test-key")
-	body := get(t, h, "/docs/sandbin-client-init.html").Body.String()
+	body := get(t, h, "/docs/client-init.html").Body.String()
 	tag := installPin()
 	ref := version.SemverTag(version.EmbeddedTag())
 	if ref == "" {
@@ -720,8 +720,8 @@ func TestDocsClientInitPageCarriesTheMergedSetup(t *testing.T) {
 		"go install github.com/yookoala/sandbin/cmd/sandbin@" + tag,
 		"<code>git checkout " + ref + "</code>",
 		"sandbin version " + version.String(),
-		"href=\"sandbin-client-upload.html\"",
-		"href=\"sandbin-client-skill.html\"",
+		"href=\"client-upload.html\"",
+		"href=\"client-skill.html\"",
 		// the key check init runs is the JSON API's key route.
 		"<code>POST /api/key</code>",
 	} {
@@ -740,10 +740,10 @@ func TestDocsClientInitPageCarriesTheMergedSetup(t *testing.T) {
 func TestDocsNoStaleVersionResiduals(t *testing.T) {
 	h := newTestServer(t, "test-key")
 	for _, page := range []string{
-		"/docs/sandbin-serve.html",
-		"/docs/sandbin-client-init.html",
-		"/docs/sandbin-podman.html",
-		"/docs/sandbin-api.html",
+		"/docs/server-serve.html",
+		"/docs/client-init.html",
+		"/docs/server-podman.html",
+		"/docs/server-api.html",
 	} {
 		body := get(t, h, page).Body.String()
 		for _, stale := range []string{"v0.4.3", "v0.4.4"} {
@@ -758,7 +758,7 @@ func TestDocsNoStaleVersionResiduals(t *testing.T) {
 // shared-rules section, in order, with the decided H3 use cases under the verbs.
 func TestDocsClientUploadPageGroupsByVerb(t *testing.T) {
 	h := newTestServer(t, "test-key")
-	body := get(t, h, "/docs/sandbin-client-upload.html").Body.String()
+	body := get(t, h, "/docs/client-upload.html").Body.String()
 	for _, want := range []string{
 		"<h2 id=\"ping\">ping</h2>",
 		"<h2 id=\"bins\">bins</h2>",
@@ -780,7 +780,7 @@ func TestDocsClientUploadPageGroupsByVerb(t *testing.T) {
 		"<h3 id=\"delete-files-and-folders\">Delete files and folders</h3>",
 		"<h3 id=\"do-not-retry-a-failing-run-from-a-script\">Do not retry a failing run from a script</h3>",
 		"<h3 id=\"a-prototype-needs-indexhtml-at-the-bin-root\">A prototype needs index.html at the bin root</h3>",
-		"href=\"sandbin-client-init.html\"",
+		"href=\"client-init.html\"",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the upload page misses %q in:\n%s", want, body[:min(len(body), 400)])
@@ -797,7 +797,7 @@ func TestDocsClientUploadPageGroupsByVerb(t *testing.T) {
 // instance, so nothing brace-shaped survives the render.
 func TestDocsClientSkillPageIsSectionedWithoutTemplateProse(t *testing.T) {
 	h := newTestServer(t, "test-key")
-	body := get(t, h, "/docs/sandbin-client-skill.html").Body.String()
+	body := get(t, h, "/docs/client-skill.html").Body.String()
 	for _, want := range []string{
 		"<title>Using this instance with Agent skill</title>",
 		"<h1 id=\"using-this-instance-with-agent-skill\">Using this instance with Agent skill</h1>",
@@ -873,9 +873,9 @@ func TestDocsLogoRouteServesEmbeddedBytes(t *testing.T) {
 func TestDocsUnknownPathsAnswerTheNotFoundPage(t *testing.T) {
 	h := newTestServer(t, "test-key")
 	for _, p := range []string{
-		"/docs/nope.html", "/docs/SANDBIN.html", "/docs/sandbin.md", "/docs/assets/nope.svg",
-		"/docs/../etc/passwd", "/docs/..%2f..%2fetc/passwd", "/docs//sandbin.html",
-		"/docs/sandbin/", "/docs/sandbin.html/x", "/docs/assets", "/docs/assets/",
+		"/docs/nope.html", "/docs/SERVER.html", "/docs/server.md", "/docs/assets/nope.svg",
+		"/docs/../etc/passwd", "/docs/..%2f..%2fetc/passwd", "/docs//server.html",
+		"/docs/server/", "/docs/server.html/x", "/docs/assets", "/docs/assets/",
 		// The two pages the merged IP Address Blocking page replaced answer the not-found page.
 		"/docs/sandbin-lockout.html", "/docs/sandbin-ip.html",
 		// The page the merged Building and Config page replaced answers it the same way.
@@ -968,7 +968,7 @@ func TestNotFoundPagesUseErrpageAndTheme(t *testing.T) {
 // routes.
 func TestDocsMethodDiscipline(t *testing.T) {
 	h := newTestServer(t, "test-key")
-	live := []string{"/docs", "/docs/", "/docs/sandbin.html", "/docs/assets/sandbin-logo.svg", "/docs/assets/sandbin-logo-dark.svg"}
+	live := []string{"/docs", "/docs/", "/docs/server.html", "/docs/assets/sandbin-logo.svg", "/docs/assets/sandbin-logo-dark.svg"}
 	for _, p := range live {
 		req := httptest.NewRequest(http.MethodHead, p, nil)
 		rec := httptest.NewRecorder()
@@ -1212,13 +1212,13 @@ func TestDocsCarryCopyButtonsAndTheLandingDoesNot(t *testing.T) {
 // become their GitHub source, absolute links pass through, and code stays verbatim.
 func TestRenderUsageDocRewritesUnhostedRelativeLinks(t *testing.T) {
 	_, body := renderUsageDoc([]byte("# Linked\n\n" +
-		"[lockout](sandbin-lockout.md#trusted-proxies) [summary](sandbin.md) [license](LICENSE.md) " +
+		"[lockout](sandbin-lockout.md#trusted-proxies) [summary](server.md) [license](LICENSE.md) " +
 		"[plain](notes.md#top) [out](https://example.com/x) [anchor](#linked)\n\n" +
 		"`keep [this](other.md)` and `curl -fsSL https://host/skills/sandbin-preview/install.sh`\n"))
 
 	for _, want := range []string{
 		"href=\"https://github.com/yookoala/sandbin/blob/main/docs/usages/sandbin-lockout.md#trusted-proxies\"",
-		"href=\"sandbin.html\"",
+		"href=\"server.html\"",
 		"href=\"https://github.com/yookoala/sandbin/blob/main/docs/usages/LICENSE.md\"",
 		"href=\"https://github.com/yookoala/sandbin/blob/main/docs/usages/notes.md#top\"",
 		"href=\"https://example.com/x\"",

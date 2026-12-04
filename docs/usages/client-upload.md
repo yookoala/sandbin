@@ -1,9 +1,9 @@
 # Upload previews with sandbin
 
-`sandbin` is [the API](sandbin-api.md) shaped into noun-verb subcommands for an agent or
+`sandbin` is [the API](server-api.md) shaped into noun-verb subcommands for an agent or
 developer: `ping` checks server health, `bins` manages bins (`create`, `list`, `info`, `edit`,
 `delete`), and `bin` manages files inside a bin (`upload`, `list`, `info`, `delete`). `init` settles
-the directory's connection settings and is covered on [Building and Config](sandbin-client-init.md).
+the directory's connection settings and is covered on [Building and Config](client-init.md).
 
 A bare `sandbin`, `--help`, `-h`, `help`, or `h` prints the command list on stdout and exits 0.
 Every command accepts `--json` (machine-readable `{"status","bin","url","actions":[...]}` report

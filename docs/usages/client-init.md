@@ -6,7 +6,7 @@ directory by an `init` run or carried by `SANDBIN_URL` and `SANDBIN_API_KEY` in 
 This page covers both: two ways to get the
 binary, then `init` — it collects a url and a key, checks them against the server before
 writing anything, and stores in `.sandbin.yaml` next to the work what this project actually
-chose. What the client then does with them is [Upload previews with sandbin](sandbin-client-upload.md).
+chose. What the client then does with them is [Upload previews with sandbin](client-upload.md).
 
 ## Installing with `go install`
 
@@ -22,7 +22,7 @@ That lands as `sandbin` under `$GOPATH/bin`. Releases are tags on the repository
 A proxy-downloaded module zip carries no git history to derive a version from, so the tag
 itself travels inside the zip — this binary's `--version` names the tag alone, `{{ .Instance.Tag }}`. A
 running server's one-line skill installer is this same way packaged up: it runs the pinned
-`go install` for you ([Using this instance with Agent skill](sandbin-client-skill.md)).
+`go install` for you ([Using this instance with Agent skill](client-skill.md)).
 
 ## Building from Source
 
@@ -52,7 +52,7 @@ That stamps `dist/sandbin-server` and `dist/sandbin` with the version string
 `scripts/version.sh` computes from the checkout — the tag plus the commit, `{{ .Instance.Tag }} (5e12292)`
 for a tagged release. `VERSION='anything' make build` overrides the stamp, and the rest of the
 make workflow (`test`, `container`, `release`, `version`) is the same one
-[Running the server](sandbin-serve.md) describes. A plain single-command build works too:
+[Running the server](server-serve.md) describes. A plain single-command build works too:
 
 ```sh
 go build -o sandbin ./cmd/sandbin

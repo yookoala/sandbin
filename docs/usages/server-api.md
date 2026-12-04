@@ -8,14 +8,14 @@ and bodies it reads, what it answers, and an example; where one method serves se
 those split into subheadings. The examples are rendered for **this instance**: every address
 below is this server's own address, so the requests can be copied and run as they stand. The
 non-API routes — the hosted docs under `/docs` and the `robots.txt` file — are answered by the
-same server and belong to running it: see [the serve page](sandbin-serve.md).
+same server and belong to running it: see [the serve page](server-serve.md).
 
 ## Conventions
 
 **Key-checked requests.** `POST /api/bins`, `GET /api/bins`, `PATCH /api/bins/{hash}`,
 `DELETE /api/bins/{hash}`, `POST /api/key`, and file `PUT` and `DELETE` take the API key in
 `X-API-Key` — the API's only custom header. A wrong key answers `403 invalid API key` and
-charges a lockout failure for the address (see [IP Address Blocking](sandbin-ip-blocking.md)).
+charges a lockout failure for the address (see [IP Address Blocking](server-ip-blocking.md)).
 `GET` never needs a key and never charges — except the listing `GET /api/bins`, which is a
 key-checked read. In the examples the key is always written `$API_KEY`: export it once before
 running them, with the key this instance was configured with — `export API_KEY=your-key`.
@@ -82,7 +82,7 @@ protected one — `def5678`; every later example works against those, apart from
 ## `/` — the instance root
 
 The root answers `GET` alone: the branded landing page, which is not part of this API
-([the serve page](sandbin-serve.md) covers it). Creating a bin lives at `POST /api/bins`
+([the serve page](server-serve.md) covers it). Creating a bin lives at `POST /api/bins`
 below, and every method the root does not answer — `POST` included — is a `405`.
 
 ## `/api` — the API index
@@ -337,7 +337,7 @@ one answers `403 invalid API key` in the envelope and is charged
 exactly like a failed `POST /api/bins` — same lockout accounting — and nothing is created. The
 check stays a `POST` because `GET` never charges: a key check on `GET` would let anyone probe
 keys for free. `sandbin init` uses it to check a key before saving it (see [Building
-and Config](sandbin-client-init.md)).
+and Config](client-init.md)).
 
 ```sh
 curl -s \
@@ -359,7 +359,7 @@ A wrong key answers `403 invalid API key` in the envelope and costs one lockout 
 The liveness route answers `GET` and `HEAD` and every other method `405`.
 
 Answers `200` `application/json` with `{"status":"ok"}`. Unauthenticated on purpose for
-container health checks (see [Running with podman](sandbin-podman.md)); it charges nothing and
+container health checks (see [Running with podman](server-podman.md)); it charges nothing and
 answers even while its address is blocked, because it needs no key. It says nothing
 about bins.
 
