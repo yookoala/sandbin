@@ -36,6 +36,15 @@ const maxJSONBodyBytes = 64 << 10
 // method not allowed. Nothing the table does not name reaches the mux, so the mux's built-in
 // 404, 405 and 301 never answer.
 func (s *server) apiRoutes(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Access-Control-Allow-Origin", "*")
+	if r.Method == http.MethodOptions {
+		w.Header().Set("Access-Control-Allow-Methods", "GET, HEAD, POST, PATCH, DELETE, OPTIONS")
+		w.Header().Set("Access-Control-Allow-Headers", "X-API-Key, Content-Type, Authorization")
+		w.Header().Set("Access-Control-Max-Age", "86400")
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+
 	s.apiOnce.Do(func() {
 		s.apiMux, s.apiMethods = s.newAPIRoutes()
 	})

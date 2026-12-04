@@ -2694,12 +2694,13 @@ func TestAPIKeyWrongKeyChargesTheAddress(t *testing.T) {
 	}
 }
 
-// TestAPIKeyIsNoKeyOracle is the 405 answer: only POST checks a key, so no other
-// method can probe one — not for free, and not by charging either.
+// TestAPIKeyIsNoKeyOracle is the 405/204 answer: only POST checks a key, so no other
+// method can probe one — not for free, and not by charging either. OPTIONS answers
+// 204 as CORS preflight without checking the key.
 func TestAPIKeyIsNoKeyOracle(t *testing.T) {
 	s := newTestServer(t, "test-key")
 
-	for _, method := range []string{http.MethodGet, http.MethodHead, http.MethodPut, http.MethodPatch, http.MethodDelete, http.MethodOptions} {
+	for _, method := range []string{http.MethodGet, http.MethodHead, http.MethodPut, http.MethodPatch, http.MethodDelete} {
 		req := httptest.NewRequest(method, "/api/key", nil)
 		req.RemoteAddr = "198.51.100.22:1234"
 		req.Header.Set("X-API-Key", "test-key")
@@ -2709,8 +2710,16 @@ func TestAPIKeyIsNoKeyOracle(t *testing.T) {
 			t.Errorf("%s /api/key = %d, want %d; body %q", method, rec.Code, http.StatusMethodNotAllowed, rec.Body.String())
 		}
 	}
+	req := httptest.NewRequest(http.MethodOptions, "/api/key", nil)
+	req.RemoteAddr = "198.51.100.22:1234"
+	req.Header.Set("X-API-Key", "wrong-key")
+	rec := httptest.NewRecorder()
+	s.ServeHTTP(rec, req)
+	if rec.Code != http.StatusNoContent {
+		t.Errorf("OPTIONS /api/key = %d, want %d; body %q", rec.Code, http.StatusNoContent, rec.Body.String())
+	}
 	if _, ok := ipBlockRow(t, s.store, "198.51.100.22"); ok {
-		t.Errorf("the 405 answers charged 198.51.100.22, want no row in ip_blocks")
+		t.Errorf("the 405/204 answers charged 198.51.100.22, want no row in ip_blocks")
 	}
 }
 

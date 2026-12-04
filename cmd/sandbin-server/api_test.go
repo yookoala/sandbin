@@ -1975,3 +1975,98 @@ func TestAPIRequestShapeRefusalsAreEnvelopes(t *testing.T) {
 		}
 	}
 }
+
+// TestAPICORSHeaders verifies that every response dispatched through apiRoutes — /openapi.json,
+// /api, /api/*, and 404/405 error envelopes — carries Access-Control-Allow-Origin: *.
+func TestAPICORSHeaders(t *testing.T) {
+	s := newTestServer(t, "test-key")
+	base := createTestBin(t, s, "test-key")
+	hash := strings.Trim(base, "/")
+
+	cases := []struct {
+		name   string
+		method string
+		path   string
+		apiKey string
+		want   int
+	}{
+		{"GET /openapi.json", http.MethodGet, "/openapi.json", "", http.StatusOK},
+		{"GET /api", http.MethodGet, "/api", "", http.StatusOK},
+		{"GET /api/health", http.MethodGet, "/api/health", "", http.StatusOK},
+		{"POST /api/key", http.MethodPost, "/api/key", "test-key", http.StatusOK},
+		{"GET /api/bins", http.MethodGet, "/api/bins", "test-key", http.StatusOK},
+		{"GET /api/bins/{hash}", http.MethodGet, "/api/bins/" + hash, "", http.StatusOK},
+		{"GET /api/nonexistent (404)", http.MethodGet, "/api/nonexistent", "", http.StatusNotFound},
+		{"POST /openapi.json (405)", http.MethodPost, "/openapi.json", "", http.StatusMethodNotAllowed},
+		{"DELETE /api/bins (405)", http.MethodDelete, "/api/bins", "test-key", http.StatusMethodNotAllowed},
+	}
+
+	for _, c := range cases {
+		req := httptest.NewRequest(c.method, c.path, nil)
+		if c.apiKey != "" {
+			req.Header.Set("X-API-Key", c.apiKey)
+		}
+		rec := httptest.NewRecorder()
+		s.ServeHTTP(rec, req)
+		if rec.Code != c.want {
+			t.Errorf("%s: status = %d, want %d; body %q", c.name, rec.Code, c.want, rec.Body.String())
+		}
+		if got := rec.Header().Get("Access-Control-Allow-Origin"); got != "*" {
+			t.Errorf("%s: Access-Control-Allow-Origin = %q, want %q", c.name, got, "*")
+		}
+	}
+}
+
+// TestAPICORSPreflight verifies that OPTIONS requests on /openapi.json and /api/* return 204
+// No Content with the expected CORS headers and do not charge the IP block table.
+func TestAPICORSPreflight(t *testing.T) {
+	s := newTestServer(t, "test-key")
+	base := createTestBin(t, s, "test-key")
+	hash := strings.Trim(base, "/")
+	const addr = "198.51.100.80:1234"
+
+	for _, path := range []string{"/openapi.json", "/api/bins", "/api/bins/" + hash} {
+		req := httptest.NewRequest(http.MethodOptions, path, nil)
+		req.RemoteAddr = addr
+		rec := httptest.NewRecorder()
+		s.ServeHTTP(rec, req)
+
+		if rec.Code != http.StatusNoContent {
+			t.Errorf("OPTIONS %s: status = %d, want %d; body %q", path, rec.Code, http.StatusNoContent, rec.Body.String())
+		}
+		if rec.Body.Len() != 0 {
+			t.Errorf("OPTIONS %s: body = %q, want empty", path, rec.Body.String())
+		}
+		for header, want := range map[string]string{
+			"Access-Control-Allow-Origin":  "*",
+			"Access-Control-Allow-Methods": "GET, HEAD, POST, PATCH, DELETE, OPTIONS",
+			"Access-Control-Allow-Headers": "X-API-Key, Content-Type, Authorization",
+			"Access-Control-Max-Age":       "86400",
+		} {
+			if got := rec.Header().Get(header); got != want {
+				t.Errorf("OPTIONS %s: %s = %q, want %q", path, header, got, want)
+			}
+		}
+	}
+
+	if _, ok := ipBlockRow(t, s.store, "198.51.100.80"); ok {
+		t.Errorf("OPTIONS preflights charged 198.51.100.80, want no row in ip_blocks")
+	}
+	if rec := postAPIBins(t, s, addr, "test-key", ""); rec.Code != http.StatusCreated {
+		t.Errorf("POST /api/bins after OPTIONS preflights = %d, want %d; body %q", rec.Code, http.StatusCreated, rec.Body.String())
+	}
+}
+
+// TestNonAPIPathsHaveNoCORSHeaders verifies that non-API paths do not emit
+// Access-Control-Allow-Origin.
+func TestNonAPIPathsHaveNoCORSHeaders(t *testing.T) {
+	s := newTestServer(t, "test-key")
+	base := createTestBin(t, s, "test-key")
+
+	for _, path := range []string{"/", "/robots.txt", "/favicon.svg", "/openapi.json/", "/openapix.json", base} {
+		rec := get(t, s, path)
+		if got := rec.Header().Get("Access-Control-Allow-Origin"); got != "" {
+			t.Errorf("GET %s: Access-Control-Allow-Origin = %q, want empty", path, got)
+		}
+	}
+}
