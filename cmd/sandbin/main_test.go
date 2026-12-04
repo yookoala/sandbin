@@ -1222,5 +1222,68 @@ func TestConfigInheritanceIntegrationWithCommands(t *testing.T) {
 	}
 }
 
+func TestBinList(t *testing.T) {
+	f, srvURL := newFakeAt(t, "test-key")
+	t.Setenv("SANDBIN_URL", srvURL)
+	t.Setenv("SANDBIN_API_KEY", "test-key")
+	t.Chdir(t.TempDir())
+	bin := f.addBin("")
+
+	// Empty bin prints (no files).
+	stdout, stderr, err := runClient(t, nil, "bin", "list", "--bin", bin, "--color=no")
+	if err != nil {
+		t.Fatalf("bin list empty: %v; stderr %s", err, stderr)
+	}
+	if strings.TrimSpace(stdout) != "(no files)" {
+		t.Errorf("bin list empty stdout = %q, want %q", stdout, "(no files)")
+	}
+
+	// Happy path with files.
+	f.seedFile(bin+"/index.html", "<h1>hi</h1>")
+	f.seedFile(bin+"/docs/notes.md", "# Notes\n")
+	stdout, stderr, err = runClient(t, nil, "bin", "list", "--bin", bin, "--color=no")
+	if err != nil {
+		t.Fatalf("bin list: %v; stderr %s", err, stderr)
+	}
+	for _, want := range []string{
+		"docs/notes.md  (8 bytes)  " + fakeFileUpdatedAt,
+		srvURL + "/" + bin + "/docs/notes.md",
+		"index.html  (11 bytes)  " + fakeFileUpdatedAt,
+		srvURL + "/" + bin + "/index.html",
+	} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("bin list stdout = %q, want substring %q", stdout, want)
+		}
+	}
+
+	// --json output.
+	stdout, _, err = runClient(t, nil, "bin", "list", "--bin", bin, "--json")
+	if err != nil {
+		t.Fatalf("bin list --json: %v", err)
+	}
+	var rep clientReport
+	if err := json.Unmarshal([]byte(stdout), &rep); err != nil {
+		t.Fatal(err)
+	}
+	if rep.Status != "ok" || rep.Bin != bin || rep.URL != srvURL+"/"+bin+"/" || len(rep.Actions) != 1 {
+		t.Errorf("bin list --json rep = %+v", rep)
+	}
+	if !strings.Contains(string(rep.Actions[0].Result), "docs/notes.md") {
+		t.Errorf("bin list --json action result = %s, want docs/notes.md", rep.Actions[0].Result)
+	}
+
+	// Extra positional arguments rejected.
+	_, _, err = runClient(t, nil, "bin", "list", "--bin", bin, "extra")
+	if err == nil || !strings.Contains(err.Error(), "takes no arguments") {
+		t.Errorf("bin list extra arg err = %v, want 'takes no arguments'", err)
+	}
+
+	// Missing bin configuration rejected.
+	_, _, err = runClient(t, nil, "bin", "list")
+	if err == nil || !strings.Contains(err.Error(), "no bin configured") {
+		t.Errorf("bin list missing bin err = %v, want 'no bin configured'", err)
+	}
+}
+
 // Verify compile-time check that reflect is used if needed; remove unused if not.
 var _ = reflect.DeepEqual

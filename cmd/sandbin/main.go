@@ -984,9 +984,10 @@ func runBinsDelete(c *cli.Context, stdout, stderr io.Writer) error {
 func binCommand(stdin io.Reader, stdout, stderr io.Writer, hook cli.OnUsageErrorFunc) *cli.Command {
 	cmd := &cli.Command{
 		Name:  "bin",
-		Usage: "manage files inside a bin (upload, info, delete)",
+		Usage: "manage files inside a bin (upload, list, info, delete)",
 		Subcommands: []*cli.Command{
 			binUploadCommand(stdin, stdout, stderr, hook),
+			binListCommand(stdout, stderr, hook),
 			binInfoCommand(stdout, stderr, hook),
 			binDeleteCommand(stdout, stderr, hook),
 		},
@@ -1249,6 +1250,92 @@ func runBinUpload(c *cli.Context, stdin io.Reader, stdout, stderr io.Writer) err
 	}
 	for _, line := range lines {
 		fmt.Fprintln(stdout, line)
+	}
+	return nil
+}
+
+func binListCommand(stdout, stderr io.Writer, hook cli.OnUsageErrorFunc) *cli.Command {
+	flags := append(settingFlags(),
+		&cli.StringFlag{Name: "bin", Usage: "target bin hash (default: .sandbin.yaml)"},
+	)
+	flags = append(flags, commonFlags()...)
+	cmd := &cli.Command{
+		Name:      "list",
+		Usage:     "list files inside a bin",
+		ArgsUsage: "(no arguments)",
+		Flags:     flags,
+		Action: func(c *cli.Context) error {
+			return runBinList(c, stdout, stderr)
+		},
+	}
+	cmd.OnUsageError = hook
+	return cmd
+}
+
+func runBinList(c *cli.Context, stdout, stderr io.Writer) error {
+	jsonOut := c.Bool("json")
+	var cl *client
+	var bin string
+	var err error
+	defer func() {
+		_ = finishOutcome(err, cl, bin, jsonOut, stdout, stderr)
+	}()
+
+	st, err := newStyler(c.String("color"), jsonOut, stdout)
+	if err != nil {
+		return err
+	}
+	if extra := c.Args().Slice(); len(extra) > 0 {
+		err = fmt.Errorf("bin list takes no arguments, got %q", strings.Join(extra, " "))
+		return err
+	}
+
+	dir, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+	s, err := readSettings(c, dir)
+	if err != nil {
+		return err
+	}
+	bin, err = resolveExistingBin(s, c.String("bin"))
+	if err != nil {
+		return err
+	}
+
+	cl, err = newClient(s.base, s.apiKey, s.password)
+	if err != nil {
+		return err
+	}
+	if s.cfgFound && s.cfg.Bin == bin && s.cfg.Protected && s.password == "" && !jsonOut {
+		fmt.Fprintf(stderr, "sandbin: warning: bin %s has a password and SANDBIN_BIN_PASSWORD is not set\n", bin)
+	}
+
+	info, err := cl.inspectBin(bin)
+	if err != nil {
+		return err
+	}
+
+	if jsonOut {
+		printJSONReport(stdout, clientReport{
+			Status:  "ok",
+			Bin:     bin,
+			URL:     cl.binURL(bin),
+			Actions: cl.actions,
+		})
+		return nil
+	}
+	if len(info.Files) == 0 {
+		fmt.Fprintln(stdout, "(no files)")
+		return nil
+	}
+	for _, f := range info.Files {
+		line := fmt.Sprintf("%s  (%d bytes)", st.bold(f.Path), f.Size)
+		if f.UpdatedAt != "" {
+			line += "  " + st.dim(f.UpdatedAt)
+		}
+		fmt.Fprintln(stdout, line)
+		fmt.Fprintf(stdout, "  %s\n", st.cyan(cl.fileURL(bin, f.Path)))
 	}
 	return nil
 }
