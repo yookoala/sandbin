@@ -7,7 +7,6 @@ on:
 
 permissions:
   contents: read
-  packages: write
 
 concurrency:
   # one release build per ref, and never cancel one mid-push; the queue
@@ -15,9 +14,16 @@ concurrency:
   group: release-${{ github.ref }}
 
 jobs:
+  test:
+    uses: ./.github/workflows/ci.yml
+
   container:
     name: publish ghcr.io/yookoala/sandbin
+    needs: test
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
     steps:
       - uses: actions/checkout@v4
 
