@@ -2,7 +2,7 @@
 
 `sandbin` is [the API](sandbin-api.md) shaped into noun-verb subcommands for an agent or
 developer: `ping` checks server health, `bins` manages bins (`create`, `list`, `info`, `edit`,
-`delete`), and `bin` manages files inside a bin (`upload`, `info`, `delete`). `init` settles
+`delete`), and `bin` manages files inside a bin (`upload`, `list`, `info`, `delete`). `init` settles
 the directory's connection settings and is covered on [Building and Config](sandbin-client-init.md).
 
 A bare `sandbin`, `--help`, `-h`, `help`, or `h` prints the command list on stdout and exits 0.
@@ -80,6 +80,15 @@ sandbin bin upload --archive --path site --exclude 'node_modules' --exclude '**/
 `--path` (or the bin root when `--path` is omitted). `--exclude` uses a glob matcher where `*`
 matches any character except `/` and `**` also matches `/`. Use `--no-extract` on single-file
 archive uploads to store `.tar.gz` or `.zip` bytes raw.
+
+### List files
+
+```sh
+sandbin bin list [--bin=abc12345]
+```
+
+`bin list` calls `GET /api/bins/{hash}` and prints each stored file's path, size, update
+timestamp, and URL (or `(no files)` when empty).
 
 ### Inspect a file
 

@@ -5,7 +5,7 @@ description: Upload files or whole folders to the sandbin server at {{.Base}} so
 
 # Sandbin preview
 
-`"$SKILL/sandbin"` is the CLI client for the sandbin server at {{.Base}}. It uses noun-verb subcommands: `ping` checks connectivity, `init` configures `.sandbin.yaml`, `bins` manages bins (`create`, `list`, `info`, `edit`, `delete`), and `bin` manages files inside a bin (`upload`, `info`, `delete`). `$SKILL` is this skill's directory — the folder holding this `SKILL.md`; start every shell command for this skill by setting `SKILL=<that directory>`. Replace `your-key` with the real API key; `/<bin>/` is a created bin. Adding `--json` to any command prints a machine-readable JSON report (`{"status","bin","url","actions":[...]}`) to stdout and disables ANSI color.
+`"$SKILL/sandbin"` is the CLI client for the sandbin server at {{.Base}}. It uses noun-verb subcommands: `ping` checks connectivity, `init` configures `.sandbin.yaml`, `bins` manages bins (`create`, `list`, `info`, `edit`, `delete`), and `bin` manages files inside a bin (`upload`, `list`, `info`, `delete`). `$SKILL` is this skill's directory — the folder holding this `SKILL.md`; start every shell command for this skill by setting `SKILL=<that directory>`. Replace `your-key` with the real API key; `/<bin>/` is a created bin. Adding `--json` to any command prints a machine-readable JSON report (`{"status","bin","url","actions":[...]}`) to stdout and disables ANSI color.
 
 A bin holding a `404.html` answers every unmatched path under the bin with that file, so a one-page app can serve its own routes.
 
@@ -108,15 +108,16 @@ make 2>&1 | "$SKILL/sandbin" bin upload --name build.ansi
 
 `index.html` at the bin root makes `{{.Base}}/<bin>/` serve the page directly, and `404.html` serves unmatched SPA routes.
 
-## Inspecting and deleting files
+## Listing, inspecting, and deleting files
 
 ```sh
+"$SKILL/sandbin" bin list [--bin=<hash>]
 "$SKILL/sandbin" bin info notes.md
 "$SKILL/sandbin" bin delete build.ansi old.html
 "$SKILL/sandbin" bin delete -r drafts
 ```
 
-`bin info` shows `path`, `url`, `size`, `content_type`, and `updated_at`. `bin delete` deletes multiple files or, with `-r`/`--recursive`, whole folders.
+`bin list` lists every file in the bin with its size, update timestamp, and URL. `bin info` shows `path`, `url`, `size`, `content_type`, and `updated_at`. `bin delete` deletes multiple files or, with `-r`/`--recursive`, whole folders.
 
 ## Caps and what a refusal looks like
 
