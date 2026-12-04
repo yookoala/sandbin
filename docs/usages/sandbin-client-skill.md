@@ -3,8 +3,8 @@
 This instance ships an agent skill (`skills/sandbin-preview/SKILL.md`) that teaches an agent to
 work with this server through `sandbin`: checking connectivity with `ping`, first-time
 `init` in a project directory, managing bins with `bins` (`create`, `list`, `info`, `edit`,
-`delete`), uploading files or folders with `bin upload`, inspecting files with `bin info`, and
-deleting files or folders with `bin delete`. A `--json` flag on any command makes the client
+`delete`), uploading files or folders with `bin upload`, listing files with `bin list`,
+inspecting files with `bin info`, and deleting files or folders with `bin delete`. A `--json` flag on any command makes the client
 print a machine-readable JSON report instead of the human lines, and `--color=[always|auto|no]`
 controls ANSI color output. The skill keeps its own client binary: it tells the agent to build
 it into the skill folder with `GOBIN="$SKILL" go install
