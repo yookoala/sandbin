@@ -507,21 +507,38 @@ func docHead() string {
 
 // docInstance and docData are what bundled-doc templates may read. Instance names this
 // instance itself for the request at hand: URL is its own front address, exactly as frontBase
-// answers it for the landing page and the skill routes. Later fields join the same shape as
-// docs need them.
+// answers it for the landing page and the skill routes; Version is version.String(); Tag is
+// installPin() (the semver release tag or "latest"); and CheckoutRef is the semver release tag
+// or "main" for git checkout examples. Later fields join the same shape as docs need them.
 type docInstance struct {
-	URL string
+	URL         string
+	Version     string
+	Tag         string
+	CheckoutRef string
 }
 
 type docData struct {
 	Instance docInstance
 }
 
+func newDocInstance(url string) docInstance {
+	ref := version.SemverTag(version.EmbeddedTag())
+	if ref == "" {
+		ref = "main"
+	}
+	return docInstance{
+		URL:         url,
+		Version:     version.String(),
+		Tag:         installPin(),
+		CheckoutRef: ref,
+	}
+}
+
 // sampleDocData is the stand-in instance the init-time execution of every stored template
 // runs with, so a page that cannot execute against the doc data is a startup panic, not a
 // runtime surprise.
 func sampleDocData() docData {
-	return docData{Instance: docInstance{URL: "https://sandbin.example"}}
+	return docData{Instance: newDocInstance("https://sandbin.example")}
 }
 
 // parseDocTemplate parses one stored page HTML once and executes it once with sample data.
@@ -545,7 +562,7 @@ func parseDocTemplate(subject, pageHTML string) *template.Template {
 // pages init already executed — logs and serves the page's raw html.
 func (s *server) expandDoc(page hostedPage, r *http.Request) string {
 	var buf strings.Builder
-	data := docData{Instance: docInstance{URL: s.frontBase(r)}}
+	data := docData{Instance: newDocInstance(s.frontBase(r))}
 	if err := page.tmpl.Execute(&buf, data); err != nil {
 		log.Printf("render docs page %s: %v", r.URL.Path, err)
 		return page.html

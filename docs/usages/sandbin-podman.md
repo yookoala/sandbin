@@ -7,7 +7,7 @@ short way; the source build is what `make container` and the quadlet unit use.
 ## Running the Published Image
 
 Every release publishes this repository's `Containerfile` as `ghcr.io/yookoala/sandbin`: each
-release tag becomes an image tag of the same name (`:v0.4.3`), and the working `main` branch
+release tag becomes an image tag of the same name (`:{{ .Instance.Tag }}`), and the working `main` branch
 publishes `:latest`. A machine with podman needs no source and no Go for this way:
 
 ```sh
@@ -27,7 +27,7 @@ podman run -d \
 ```
 
 The env file is the `SANDBIN_API_KEY` setting [Running the server](sandbin-serve.md) describes,
-kept mode `0600` like a password. Pull `:v0.4.3` instead of `:latest` to pin the container to a
+kept mode `0600` like a password. Pull `:{{ .Instance.Tag }}` instead of `:latest` to pin the container to a
 named release. The quadlet unit under *Running as Systemd Service* looks for
 `localhost/sandbin:latest`; point its `Image=` line at `ghcr.io/yookoala/sandbin:latest` to run
 the published image as a service instead.
@@ -58,7 +58,7 @@ podman build -t localhost/sandbin:latest .
 ```
 
 `make container` runs that same build through podman with the version string from
-`scripts/version.sh` passed in, which is what the container's `sandbin --version` then prints;
+`scripts/version.sh` passed in, which is what the container's `sandbin-server --version` then prints;
 to do it by hand instead of through the Makefile:
 
 ```sh

@@ -554,6 +554,7 @@ func TestDocsAPIIndexSection(t *testing.T) {
 		"needs no API key, charges nothing, and answers even while the requesting address is blocked",
 		"is a full URL built from the request's own host and scheme",
 		"<code>openapi</code> sibling pointing at the machine-readable <code>/openapi.json</code> document",
+		"&quot;version&quot;:&quot;" + version.String() + "&quot;",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the API page's /api index section misses %q in:\n%s", want, body[:min(len(body), 400)])
@@ -602,15 +603,20 @@ func TestDocsEnvelopeSectionNamesBoth404s(t *testing.T) {
 func TestDocsServePageCarriesTheCoreSettings(t *testing.T) {
 	h := newTestServer(t, "test-key")
 	body := get(t, h, "/docs/sandbin-serve.html").Body.String()
+	tag := installPin()
+	ref := version.SemverTag(version.EmbeddedTag())
+	if ref == "" {
+		ref = "main"
+	}
 	for _, want := range []string{
 		"<h2 id=\"download-the-source\">Download the source</h2>",
 		"<h2 id=\"build-the-server\">Build the server</h2>",
 		"id=\"" + githubSlugForTest("The serve subcommand") + "\"",
-		"go install github.com/yookoala/sandbin/cmd/sandbin-server@v0.4.3",
-		"go install github.com/yookoala/sandbin/cmd/sandbin@v0.4.3",
-		"<code>v0.4.3</code> is the newest",
-		"<code>git checkout v0.4.3</code>",
-		"<code>make release TAG=v0.4.3</code>",
+		"go install github.com/yookoala/sandbin/cmd/sandbin-server@" + tag,
+		"go install github.com/yookoala/sandbin/cmd/sandbin@" + tag,
+		"<code>" + tag + "</code> is the newest",
+		"<code>git checkout " + ref + "</code>",
+		"<code>make release TAG=" + tag + "</code>",
 		"The flag wins over the variable, and with neither set the server refuses to start.",
 		"sandbin.db.sock",
 		"curl http://127.0.0.1:8080/api/health",
@@ -640,6 +646,8 @@ func TestDocsPodmanPagePutsPublishedImageFirst(t *testing.T) {
 		"<title>Running with podman</title>",
 		"<h1 id=\"running-with-podman\">Running with podman</h1>",
 		"ghcr.io/yookoala/sandbin:latest",
+		":" + installPin(),
+		"<code>sandbin-server --version</code>",
 		// The probe targets the JSON health route on the built-in default address; the
 		// renderer quotes the shell quotes.
 		"--health-cmd &quot;wget -q -O /dev/null http://127.0.0.1:8080/api/health || exit 1&quot;",
@@ -691,6 +699,11 @@ func TestDocsSummaryPageOwnsTheRobotsSentence(t *testing.T) {
 func TestDocsClientInitPageCarriesTheMergedSetup(t *testing.T) {
 	h := newTestServer(t, "test-key")
 	body := get(t, h, "/docs/sandbin-client-init.html").Body.String()
+	tag := installPin()
+	ref := version.SemverTag(version.EmbeddedTag())
+	if ref == "" {
+		ref = "main"
+	}
 	for _, want := range []string{
 		"<title>Building and Config</title>",
 		"<h2 id=\"installing-with-go-install\">Installing with <code>go install</code></h2>",
@@ -704,7 +717,9 @@ func TestDocsClientInitPageCarriesTheMergedSetup(t *testing.T) {
 		"<h3 id=\"the-sandbinyaml-file\">The <code>.sandbin.yaml</code> file</h3>",
 		"<h3 id=\"settings-precedence\">Settings precedence</h3>",
 		// the two-ways structure, and the pages the setup hands the reader on to.
-		"go install github.com/yookoala/sandbin/cmd/sandbin@v0.4.3",
+		"go install github.com/yookoala/sandbin/cmd/sandbin@" + tag,
+		"<code>git checkout " + ref + "</code>",
+		"sandbin version " + version.String(),
 		"href=\"sandbin-client-upload.html\"",
 		"href=\"sandbin-client-skill.html\"",
 		// the key check init runs is the JSON API's key route.
@@ -717,6 +732,25 @@ func TestDocsClientInitPageCarriesTheMergedSetup(t *testing.T) {
 	// exactly the three decided H2 groups, in the decided order.
 	if got, want := strings.Join(docHeadingIDs(body, "2"), " "), "installing-with-go-install building-from-source init"; got != want {
 		t.Errorf("the Building and Config page's h2 sections read %q, want %q in:\n%s", got, want, body)
+	}
+}
+
+// TestDocsNoStaleVersionResiduals verifies that the hosted docs pages use dynamic version
+// fields rather than hardcoded v0.4.3 or v0.4.4 strings.
+func TestDocsNoStaleVersionResiduals(t *testing.T) {
+	h := newTestServer(t, "test-key")
+	for _, page := range []string{
+		"/docs/sandbin-serve.html",
+		"/docs/sandbin-client-init.html",
+		"/docs/sandbin-podman.html",
+		"/docs/sandbin-api.html",
+	} {
+		body := get(t, h, page).Body.String()
+		for _, stale := range []string{"v0.4.3", "v0.4.4"} {
+			if strings.Contains(body, stale) {
+				t.Errorf("%s still contains stale version %q", page, stale)
+			}
+		}
 	}
 }
 
@@ -1071,7 +1105,7 @@ func TestBundledDocsNameTheRequestAddress(t *testing.T) {
 // tokens its own markdown escaped as {{`{{`}}, and a page whose markdown names
 // {{ .Instance. shows the fresh address where the token stood.
 func TestEveryBundledDocExecutesWithFreshData(t *testing.T) {
-	data := docData{Instance: docInstance{URL: "https://fresh.example"}}
+	data := docData{Instance: newDocInstance("https://fresh.example")}
 	one := func(name string, page hostedPage) {
 		t.Helper()
 		if page.tmpl == nil {
@@ -1095,7 +1129,7 @@ func TestEveryBundledDocExecutesWithFreshData(t *testing.T) {
 		if strings.Contains(out, "<no value>") {
 			t.Errorf("%s renders <no value> where a template field was missing", name)
 		}
-		if strings.Contains(string(raw), "{{ .Instance.") && !strings.Contains(out, "https://fresh.example") {
+		if strings.Contains(string(raw), "{{ .Instance.URL") && !strings.Contains(out, "https://fresh.example") {
 			t.Errorf("%s does not render the fresh instance address where its token stood", name)
 		}
 	}

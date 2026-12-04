@@ -14,13 +14,13 @@ The short way needs no source code at all: the Go module proxy serves any tagged
 `go install` builds it for you:
 
 ```sh
-go install github.com/yookoala/sandbin/cmd/sandbin@v0.4.3
+go install github.com/yookoala/sandbin/cmd/sandbin@{{ .Instance.Tag }}
 ```
 
 That lands as `sandbin` under `$GOPATH/bin`. Releases are tags on the repository's
-`main` branch and `v0.4.3` is the newest, so naming a version in that command names a release.
+`main` branch and `{{ .Instance.Tag }}` is the newest, so naming a version in that command names a release.
 A proxy-downloaded module zip carries no git history to derive a version from, so the tag
-itself travels inside the zip — this binary's `--version` names the tag alone, `v0.4.3`. A
+itself travels inside the zip — this binary's `--version` names the tag alone, `{{ .Instance.Tag }}`. A
 running server's one-line skill installer is this same way packaged up: it runs the pinned
 `go install` for you ([Using this instance with Agent skill](sandbin-client-skill.md)).
 
@@ -37,8 +37,8 @@ git clone https://github.com/yookoala/sandbin
 cd sandbin
 ```
 
-`main` is the working branch, and every release is a tag on it (`v0.4.3` is the newest), so a
-named release of the source is one `git checkout v0.4.3` away.
+`main` is the working branch, and every release is a tag on it (`{{ .Instance.Tag }}` is the newest), so a
+named release of the source is one `git checkout {{ .Instance.CheckoutRef }}` away.
 
 ### Build from a checkout
 
@@ -49,7 +49,7 @@ make build
 ```
 
 That stamps `dist/sandbin-server` and `dist/sandbin` with the version string
-`scripts/version.sh` computes from the checkout — the tag plus the commit, `v0.4.3 (5e12292)`
+`scripts/version.sh` computes from the checkout — the tag plus the commit, `{{ .Instance.Tag }} (5e12292)`
 for a tagged release. `VERSION='anything' make build` overrides the stamp, and the rest of the
 make workflow (`test`, `container`, `release`, `version`) is the same one
 [Running the server](sandbin-serve.md) describes. A plain single-command build works too:
@@ -67,13 +67,13 @@ which tag it sits on.
 sandbin --version
 ```
 
-A `make build` of the v0.4.3 checkout answers:
+A `make build` of the {{ .Instance.CheckoutRef }} checkout answers:
 
 ```text
-sandbin version v0.4.3 (5e12292)
+sandbin version {{ .Instance.Version }}
 ```
 
-and a `go install ...@v0.4.3` binary answers with the tag alone, `v0.4.3`.
+and a `go install ...@{{ .Instance.Tag }}` binary answers with the tag alone, `{{ .Instance.Tag }}`.
 
 ## init
 
