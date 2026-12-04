@@ -45,3 +45,83 @@ jobs:
           tags: ghcr.io/${{ github.repository_owner }}/sandbin:${{ github.ref_type == 'tag' && github.ref_name || 'latest' }}
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
+
+  release:
+    name: build and publish release binaries
+    if: github.ref_type == 'tag'
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: verify tag is on main
+        run: |
+          git fetch origin main:refs/remotes/origin/main
+          if ! git merge-base --is-ancestor HEAD refs/remotes/origin/main; then
+            echo "error: tagged commit is not an ancestor of origin/main" >&2
+            exit 1
+          fi
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: build and package binaries
+        run: |
+          set -euo pipefail
+          VERSION=$(scripts/version.sh)
+          LDFLAGS="-s -w -X \"github.com/yookoala/sandbin/internal/version.Value=${VERSION}\""
+          TAG="$GITHUB_REF_NAME"
+          OUT_DIR="$(pwd)/dist/release"
+          mkdir -p "$OUT_DIR"
+
+          targets=(
+            "linux amd64"
+            "linux arm64"
+            "darwin amd64"
+            "darwin arm64"
+            "windows amd64"
+            "windows arm64"
+          )
+
+          for target in "${targets[@]}"; do
+            read -r os arch <<< "$target"
+            ext=""
+            if [ "$os" = "windows" ]; then
+              ext=".exe"
+            fi
+
+            stage="$(pwd)/dist/stage/${os}_${arch}"
+            mkdir -p "$stage"
+
+            CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -trimpath -ldflags "$LDFLAGS" -o "${stage}/sandbin${ext}" ./cmd/sandbin
+            CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -trimpath -ldflags "$LDFLAGS" -o "${stage}/sandbin-server${ext}" ./cmd/sandbin-server
+            cp LICENSE.md "${stage}/LICENSE.md"
+
+            if [ "$os" = "windows" ]; then
+              (cd "$stage" && zip -q "${OUT_DIR}/sandbin_${TAG}_${os}_${arch}.zip" "sandbin${ext}" "sandbin-server${ext}" LICENSE.md)
+            else
+              tar -C "$stage" -czf "${OUT_DIR}/sandbin_${TAG}_${os}_${arch}.tar.gz" "sandbin${ext}" "sandbin-server${ext}" LICENSE.md
+            fi
+          done
+
+          (cd "$OUT_DIR" && sha256sum sandbin_* > checksums.txt)
+
+      - name: create github release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          args=(
+            "$GITHUB_REF_NAME"
+            --verify-tag
+            --title "$GITHUB_REF_NAME"
+            --generate-notes
+          )
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then
+            args+=(--prerelease)
+          fi
+          gh release create "${args[@]}" dist/release/*
