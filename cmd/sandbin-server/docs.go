@@ -304,6 +304,7 @@ a{color:var(--sandbin-purple)}
 p,ul,ol{overflow-wrap:break-word}
 pre{background:var(--sb-surface);border:1px solid var(--sb-border);border-left:4px solid #EA9B25;border-radius:4px;
 padding:0.6em 0.8em;overflow-x:auto}
+pre.ansi{background:#000;color:#e5e5e5}
 code{background:var(--sb-code);border-radius:3px;padding:0.1em 0.35em;
 font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:0.95em}
 pre code{background:none;padding:0;border-radius:0;font-size:1em}
@@ -479,9 +480,9 @@ func docShell(title, bodyHTML, breadcrumb string) string {
 }
 
 // bareANSICSS is the minimal unbranded style included on ?theme=false / ?theme=0 .ansi
-// previews so terminal captures render in a clean monospace stack without browser default
-// body/pre margins inside iframes.
-const bareANSICSS = "body{margin:0}\npre.ansi{margin:0;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;line-height:1.25}\n"
+// previews so terminal captures render on a black terminal background in a clean monospace
+// stack without browser default body/pre margins inside iframes.
+const bareANSICSS = "body{margin:0;background:#000;color:#e5e5e5}\npre.ansi{margin:0;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;line-height:1.25}\n"
 
 // bareHTML wraps one rendered body in a minimal HTML document with no Sandbin theme,
 // scripts, header, footer, or wrapper elements — used by .md and .ansi previews when

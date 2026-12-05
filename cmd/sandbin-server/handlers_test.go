@@ -1418,6 +1418,7 @@ func TestANSIFileIsRendered(t *testing.T) {
 		"<title>report.ansi</title>",
 		`<link rel="icon" type="image/svg+xml" href="/favicon.svg">`,
 		"--sandbin-purple:#4E1680",
+		"pre.ansi{background:#000;color:#e5e5e5}",
 		"Powered by Sandbin | version:",
 		"<a class=\"copy\" href=\"?raw=1\" download>Download</a>",
 		`<pre class="ansi"><span style="font-weight:bold">Report</span> done` + "\n</pre>",
@@ -1584,6 +1585,9 @@ func TestPreviewThemeOff(t *testing.T) {
 			if tc.wantStyle != "" {
 				if !strings.Contains(page, "<style>\n"+tc.wantStyle+"</style>") {
 					t.Errorf("GET %s%s missing minimal style %q in:\n%s", tc.file, query, tc.wantStyle, page)
+				}
+				if !strings.Contains(page, "background:#000;color:#e5e5e5") {
+					t.Errorf("GET %s%s missing black terminal background style in:\n%s", tc.file, query, page)
 				}
 			} else if strings.Contains(page, "<style>") {
 				t.Errorf("GET %s%s unexpectedly contains <style> in:\n%s", tc.file, query, page)
