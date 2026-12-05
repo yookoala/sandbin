@@ -108,9 +108,9 @@ make 2>&1 | "$SKILL/sandbin" bin upload --name build.ansi
 
 `index.html` at the bin root makes `{{.Base}}/<bin>/` serve the page directly, and `404.html` serves unmatched SPA routes.
 
-### Embedding previews without page chrome (`?theme=false` / `?theme=0`)
+### Embedding bare HTML previews (`?theme=false` / `?theme=0`)
 
-Append `?theme=false` (or `?theme=0`) to any `.ansi` or `.md` preview URL to omit the Sandbin header and footer while keeping the rendered output and styling. This is useful when embedding multiple ANSI or markdown previews inside an HTML page with `<iframe>`s:
+Append `?theme=false` (or `?theme=0`) to any `.ansi` or `.md` preview URL to strip all Sandbin theme elements, styles, scripts, wrappers, and buttons (header, footer, Download, View Raw), outputting only the bare rendered HTML. This is useful when embedding multiple ANSI or markdown previews directly inside an HTML page with `<iframe>`s:
 
 ```html
 <iframe src="option-a.ansi?theme=false"></iframe>

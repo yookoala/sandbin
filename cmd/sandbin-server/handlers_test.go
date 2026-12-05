@@ -1534,9 +1534,9 @@ func TestPreviewRawOptOut(t *testing.T) {
 }
 
 // TestPreviewThemeOff pins the ?theme=false / ?theme=0 opt-out on both preview extensions:
-// theme=false (case-insensitive) and theme=0 omit the branded header and footer chrome while
-// keeping the rendered HTML, styling, and preview controls; every other value keeps the full
-// branded shell; ?raw=1 takes precedence over ?theme=false; and HEAD matches GET's
+// theme=false (case-insensitive) and theme=0 strip all Sandbin theme elements, styles,
+// scripts, wrappers, and buttons, returning only bare rendered HTML; every other value keeps
+// the full branded shell; ?raw=1 takes precedence over ?theme=false; and HEAD matches GET's
 // Content-Length.
 func TestPreviewThemeOff(t *testing.T) {
 	h := newTestServer(t, "test-key")
@@ -1545,12 +1545,13 @@ func TestPreviewThemeOff(t *testing.T) {
 	const mdBody = "# Notes\n\na *markdown* body\n"
 	const ansiBody = "\x1b[32mbuild ok\x1b[0m\n"
 	cases := []struct {
-		file    string
-		body    string
-		content string
+		file      string
+		body      string
+		content   string
+		wantStyle string
 	}{
-		{"notes.md", mdBody, "<h1>Notes</h1>"},
-		{"report.ansi", ansiBody, `<pre class="ansi"><span style="color:#00aa00">build ok</span>`},
+		{"notes.md", mdBody, "<h1>Notes</h1>", ""},
+		{"report.ansi", ansiBody, `<pre class="ansi"><span style="color:#00aa00">build ok</span>`, bareANSICSS},
 	}
 
 	for _, tc := range cases {
@@ -1570,19 +1571,37 @@ func TestPreviewThemeOff(t *testing.T) {
 			page := rec.Body.String()
 			for _, want := range []string{
 				"<!doctype html>",
-				"<main>",
-				`<div class="preview-rendered">`,
+				`<meta charset="utf-8">`,
+				"<title>" + tc.file + "</title>",
+				"<body>",
 				tc.content,
-				`href="?raw=1"`,
+				"</body>",
 			} {
 				if !strings.Contains(page, want) {
 					t.Errorf("GET %s%s missing %q in:\n%s", tc.file, query, want, page)
 				}
 			}
+			if tc.wantStyle != "" {
+				if !strings.Contains(page, "<style>\n"+tc.wantStyle+"</style>") {
+					t.Errorf("GET %s%s missing minimal style %q in:\n%s", tc.file, query, tc.wantStyle, page)
+				}
+			} else if strings.Contains(page, "<style>") {
+				t.Errorf("GET %s%s unexpectedly contains <style> in:\n%s", tc.file, query, page)
+			}
 			for _, forbid := range []string{
-				`<header class="page-head">`,
-				`<footer class="site-footer">`,
+				"--sandbin-purple",
+				"<script>",
+				"<header",
+				"<footer",
+				"<main>",
+				"preview-bar",
+				"preview-rendered",
+				"preview-raw",
+				"Download",
+				"View Raw",
 				"Powered by Sandbin",
+				`href="?raw=1"`,
+				"favicon.svg",
 			} {
 				if strings.Contains(page, forbid) {
 					t.Errorf("GET %s%s unexpectedly contains %q in:\n%s", tc.file, query, forbid, page)
@@ -1604,6 +1623,7 @@ func TestPreviewThemeOff(t *testing.T) {
 				`<header class="page-head">`,
 				`<footer class="site-footer">`,
 				"Powered by Sandbin",
+				`class="preview-bar"`,
 			} {
 				if !strings.Contains(page, want) {
 					t.Errorf("GET %s%s missing %q in:\n%s", tc.file, query, want, page)

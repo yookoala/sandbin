@@ -419,8 +419,9 @@ func (s *server) getFile(w http.ResponseWriter, r *http.Request, hash, sub strin
 	// bin page is not under the Documentation), with a Download link to the raw bytes and,
 	// for markdown, a View Raw toggle that swaps the rendered view for the escaped source.
 	// ?raw=1 or ?raw=true answers the stored bytes untouched instead — that link's target.
-	// ?theme=false (case-insensitive) or ?theme=0 omits the site header and footer chrome so
-	// previews can be embedded cleanly inside HTML iframes.
+	// ?theme=false (case-insensitive) or ?theme=0 strips all Sandbin theme elements, styles,
+	// scripts, wrappers, and buttons, returning only bare rendered HTML for direct iframe
+	// embedding.
 	// The GET-side check deliberately does not copy the PUT-side archive flag, which treats
 	// a raw parameter present at all as its opt-out: ?raw, ?raw=0 and ?raw=false stay the
 	// preview. shortcut: only these two extensions preview; a log-shaped .txt with escape
@@ -435,22 +436,32 @@ func (s *server) getFile(w http.ResponseWriter, r *http.Request, hash, sub strin
 			writeHeadOrBody(w, isHead, contentType(sub, content), content)
 			return
 		}
-		bodyHTML := ""
+		var innerHTML string
 		if ext == ".md" {
-			bodyHTML = "<div class=\"preview-bar\"><button type=\"button\" class=\"copy preview-toggle\" onclick=\"sandbinTogglePreview()\">View Raw</button><a class=\"copy\" href=\"?raw=1\" download>Download</a></div>\n" +
-				"<div class=\"preview-rendered\">\n" + renderMarkdownPreview(content) + "</div>\n" +
-				"<pre class=\"preview-raw\" hidden>" + html.EscapeString(string(content)) + "</pre>\n" +
-				"<script>function sandbinTogglePreview(){var r=document.querySelector(\".preview-rendered\"),w=document.querySelector(\".preview-raw\"),b=document.querySelector(\".preview-toggle\");r.hidden=!r.hidden;w.hidden=!w.hidden;b.textContent=r.hidden?\"View Rendered\":\"View Raw\"}</script>\n"
+			innerHTML = renderMarkdownPreview(content)
 		} else {
 			// The ansiToHTML pass already escapes the file's own HTML; only the shell is
 			// new around it.
-			bodyHTML = "<div class=\"preview-bar\"><a class=\"copy\" href=\"?raw=1\" download>Download</a></div>\n" +
-				"<div class=\"preview-rendered\">\n" + ansiToHTML(string(content)) + "</div>\n"
+			innerHTML = ansiToHTML(string(content))
 		}
 		var rendered string
 		if theme := r.URL.Query().Get("theme"); theme == "0" || strings.EqualFold(theme, "false") {
-			rendered = docShellChromeless(name, bodyHTML)
+			style := ""
+			if ext == ".ansi" {
+				style = bareANSICSS
+			}
+			rendered = bareHTML(name, innerHTML, style)
 		} else {
+			var bodyHTML string
+			if ext == ".md" {
+				bodyHTML = "<div class=\"preview-bar\"><button type=\"button\" class=\"copy preview-toggle\" onclick=\"sandbinTogglePreview()\">View Raw</button><a class=\"copy\" href=\"?raw=1\" download>Download</a></div>\n" +
+					"<div class=\"preview-rendered\">\n" + innerHTML + "</div>\n" +
+					"<pre class=\"preview-raw\" hidden>" + html.EscapeString(string(content)) + "</pre>\n" +
+					"<script>function sandbinTogglePreview(){var r=document.querySelector(\".preview-rendered\"),w=document.querySelector(\".preview-raw\"),b=document.querySelector(\".preview-toggle\");r.hidden=!r.hidden;w.hidden=!w.hidden;b.textContent=r.hidden?\"View Rendered\":\"View Raw\"}</script>\n"
+			} else {
+				bodyHTML = "<div class=\"preview-bar\"><a class=\"copy\" href=\"?raw=1\" download>Download</a></div>\n" +
+					"<div class=\"preview-rendered\">\n" + innerHTML + "</div>\n"
+			}
 			rendered = docShell(name, bodyHTML, "")
 		}
 		writeHeadOrBody(w, isHead, "text/html; charset=utf-8", []byte(rendered))

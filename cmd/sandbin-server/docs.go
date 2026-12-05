@@ -458,17 +458,6 @@ const docsBreadcrumb = "<nav class=\"breadcrumb\" aria-label=\"Breadcrumb\"><a h
 // <main> that fills the viewport, and the powered-by footer naming this build's version and
 // carrying the theme toggle at its right-most corner.
 func docShell(title, bodyHTML, breadcrumb string) string {
-	return renderShell(title, bodyHTML, breadcrumb, true)
-}
-
-// docShellChromeless wraps one rendered body in the same HTML document, styling, and scripts
-// as docShell without the site header, breadcrumb, or footer chrome — used by .md and .ansi
-// previews when ?theme=false or ?theme=0 is requested for embedding in HTML iframes.
-func docShellChromeless(title, bodyHTML string) string {
-	return renderShell(title, bodyHTML, "", false)
-}
-
-func renderShell(title, bodyHTML, breadcrumb string, chrome bool) string {
 	var b strings.Builder
 	b.WriteString("<!doctype html>\n<html lang=\"en\">\n<head>\n")
 	b.WriteString("<meta charset=\"utf-8\">\n")
@@ -478,17 +467,40 @@ func renderShell(title, bodyHTML, breadcrumb string, chrome bool) string {
 	b.WriteString("<style>\n" + brandCSS + "</style>\n")
 	b.WriteString("<script>\n" + themeScript + "</script>\n")
 	b.WriteString("</head>\n<body>\n")
-	if chrome {
-		b.WriteString(docHead())
-		b.WriteString(breadcrumb)
-	}
+	b.WriteString(docHead())
+	b.WriteString(breadcrumb)
 	b.WriteString("<main>\n")
 	b.WriteString(bodyHTML)
 	b.WriteString("</main>\n")
-	if chrome {
-		b.WriteString("<footer class=\"site-footer\">Powered by Sandbin | version: " + version.String() + themeToggleButton + "</footer>\n")
-	}
+	b.WriteString("<footer class=\"site-footer\">Powered by Sandbin | version: " + version.String() + themeToggleButton + "</footer>\n")
 	b.WriteString(docCopyJS)
+	b.WriteString("</body>\n</html>\n")
+	return b.String()
+}
+
+// bareANSICSS is the minimal unbranded style included on ?theme=false / ?theme=0 .ansi
+// previews so terminal captures render in a clean monospace stack without browser default
+// body/pre margins inside iframes.
+const bareANSICSS = "body{margin:0}\npre.ansi{margin:0;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;line-height:1.25}\n"
+
+// bareHTML wraps one rendered body in a minimal HTML document with no Sandbin theme,
+// scripts, header, footer, or wrapper elements — used by .md and .ansi previews when
+// ?theme=false or ?theme=0 is requested for direct iframe embedding. An optional inline
+// style string (such as bareANSICSS for .ansi) is emitted in <head> when non-empty.
+func bareHTML(title, bodyHTML, style string) string {
+	var b strings.Builder
+	b.WriteString("<!doctype html>\n<html lang=\"en\">\n<head>\n")
+	b.WriteString("<meta charset=\"utf-8\">\n")
+	b.WriteString("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n")
+	b.WriteString("<title>" + html.EscapeString(title) + "</title>\n")
+	if style != "" {
+		b.WriteString("<style>\n" + style + "</style>\n")
+	}
+	b.WriteString("</head>\n<body>\n")
+	b.WriteString(bodyHTML)
+	if bodyHTML != "" && !strings.HasSuffix(bodyHTML, "\n") {
+		b.WriteByte('\n')
+	}
 	b.WriteString("</body>\n</html>\n")
 	return b.String()
 }

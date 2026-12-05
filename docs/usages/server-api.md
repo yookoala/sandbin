@@ -486,9 +486,10 @@ every other value — `?raw`, `?raw=0`, `?raw=false` — stays the preview. Unde
 (`application/octet-stream` if a NUL byte is present, `text/plain; charset=utf-8`
 otherwise). The markdown preview also carries a `View Raw` button that swaps the rendered
 page for the escaped markdown source. Append `?theme=false` (case-insensitive) or
-`?theme=0` to a `.md` or `.ansi` preview URL to omit the Sandbin header and footer chrome
-while keeping the rendered output and styling — useful for embedding multiple previews in
-HTML `<iframe>`s (`?raw=1` / `?raw=true` still takes precedence if both are given). And
+`?theme=0` to a `.md` or `.ansi` preview URL to strip all Sandbin theme elements, styles,
+scripts, wrappers, and buttons (header, footer, Download, View Raw) and output only the
+bare rendered HTML — useful for direct `<iframe>` embedding (`?raw=1` / `?raw=true` still
+takes precedence if both are given). And
 `text/html` for the bin's own `404.html` treatment
 described below. An unknown path is the `404 Not Found` page `bin content not found`; the
 `PUT` and `DELETE` refusals below answer the JSON envelope. Needs no key on a public bin.
