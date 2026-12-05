@@ -62,12 +62,24 @@ func TestANSIToHTMLColors(t *testing.T) {
 		{"\x1b[30mblack\x1b[0m", `<span style="color:#000000">black</span>`},
 		{"\x1b[37mwhite\x1b[0m", `<span style="color:#aaaaaa">white</span>`},
 		{"\x1b[93mbright yellow\x1b[0m", `<span style="color:#ffff55">bright yellow</span>`},
+		{"\x1b[104mbright blue bg\x1b[0m", `<span style="background-color:#5555ff">bright blue bg</span>`},
 		{"\x1b[38;5;196mfg cube\x1b[0m", `<span style="color:#ff0000">fg cube</span>`},
 		{"\x1b[38;5;21mfg cube\x1b[0m", `<span style="color:#0000ff">fg cube</span>`},
 		{"\x1b[48;5;46mbg cube\x1b[0m", `<span style="background-color:#00ff00">bg cube</span>`},
 		{"\x1b[38;5;232mdark grey\x1b[0m", `<span style="color:#080808">dark grey</span>`},
 		{"\x1b[38;5;255mlight grey\x1b[0m", `<span style="color:#eeeeee">light grey</span>`},
 		{"\x1b[38;5;196;48;5;21mboth\x1b[0m", `<span style="color:#ff0000;background-color:#0000ff">both</span>`},
+		{"\x1b[38;2;255;100;0mtruecolor\x1b[0m", `<span style="color:#ff6400">truecolor</span>`},
+		{"\x1b[48;2;28;30;36mbg truecolor\x1b[0m", `<span style="background-color:#1c1e24">bg truecolor</span>`},
+		{"\x1b[38;2;255;100;0;48;2;15;23;42mboth rgb\x1b[0m", `<span style="color:#ff6400;background-color:#0f172a">both rgb</span>`},
+		{"\x1b[38;2;94,234,212mcomma fg\x1b[0m", `<span style="color:#5eead4">comma fg</span>`},
+		{"\x1b[48;2;28,30,36mcomma bg\x1b[0m", `<span style="background-color:#1c1e24">comma bg</span>`},
+		{"\x1b[1;38;2;94,234,212mOption B\x1b[0m", `<span style="color:#5eead4;font-weight:bold">Option B</span>`},
+		{"\x1b[38:2:94:234:212mcolon fg\x1b[0m", `<span style="color:#5eead4">colon fg</span>`},
+		{"\x1b[38:2::94:234:212mcolon cs fg\x1b[0m", `<span style="color:#5eead4">colon cs fg</span>`},
+		{"\x1b[48:2::28:30:36mcolon cs bg\x1b[0m", `<span style="background-color:#1c1e24">colon cs bg</span>`},
+		{"\x1b[38:5:196mcolon 256 fg\x1b[0m", `<span style="color:#ff0000">colon 256 fg</span>`},
+		{"\x1b[48:5:46mcolon 256 bg\x1b[0m", `<span style="background-color:#00ff00">colon 256 bg</span>`},
 	}
 	for _, c := range cases {
 		got := ansiToHTML(c.seq)
@@ -93,10 +105,46 @@ func TestANSIToHTMLOtherSequences(t *testing.T) {
 		t.Errorf("non-SGR sequence = %q, want %q", got, want)
 	}
 
-	got = ansiToHTML("\x1b[38;2;255;100;0mtruecolor\x1b[0m")
-	want = `<pre class="ansi">truecolor</pre>`
+	got = ansiToHTML("\x1b[?25lhidden cursor\x1b[?25h")
+	want = `<pre class="ansi">hidden cursor</pre>`
 	if got != want {
-		t.Errorf("truecolor = %q, want it ignored", got)
+		t.Errorf("private-mode CSI = %q, want %q", got, want)
+	}
+
+	got = ansiToHTML("\x1b[38;2;300;0;1mbad rgb\x1b[0m")
+	want = `<pre class="ansi">bad rgb</pre>`
+	if got != want {
+		t.Errorf("out-of-range truecolor = %q, want %q", got, want)
+	}
+
+	got = ansiToHTML("\x1b[38;2mshort\x1b[0m")
+	want = `<pre class="ansi">short</pre>`
+	if got != want {
+		t.Errorf("truncated truecolor = %q, want %q", got, want)
+	}
+
+	got = ansiToHTML("\x1b[31")
+	want = `<pre class="ansi"></pre>`
+	if got != want {
+		t.Errorf("truncated CSI at EOF = %q, want %q", got, want)
+	}
+
+	got = ansiToHTML("\x1b[31\nnext")
+	want = "<pre class=\"ansi\">\nnext</pre>"
+	if got != want {
+		t.Errorf("truncated CSI before newline = %q, want %q", got, want)
+	}
+
+	got = ansiToHTML("\x1b[31\x1b[32mgreen\x1b[0m")
+	want = `<pre class="ansi"><span style="color:#00aa00">green</span></pre>`
+	if got != want {
+		t.Errorf("truncated CSI before next ESC = %q, want %q", got, want)
+	}
+
+	got = ansiToHTML("\x1b[1m\x1b[?mbold\x1b[0m")
+	want = `<pre class="ansi"><span style="font-weight:bold">bold</span></pre>`
+	if got != want {
+		t.Errorf("non-integer SGR param should not reset style = %q, want %q", got, want)
 	}
 
 	got = ansiToHTML("\x1b[mreset only")
@@ -115,6 +163,20 @@ func TestANSIToHTMLOtherSequences(t *testing.T) {
 	want = "<pre class=\"ansi\">a\nb<span style=\"font-weight:bold\">\nbold\n</span>plain</pre>"
 	if got != want {
 		t.Errorf("newlines = %q, want %q", got, want)
+	}
+}
+
+func TestANSIToHTMLTruecolorCommaLayout(t *testing.T) {
+	input := "\x1b[1;38;2;94,234,212mOption B — Accent command row\x1b[0m\n" +
+		"\x1b[48;2;28,30,36m  \x1b[1m\x1b[38;2;148,163,184mSessions\x1b[0m\n"
+	got := ansiToHTML(input)
+	want := `<pre class="ansi">` +
+		`<span style="color:#5eead4;font-weight:bold">Option B — Accent command row</span>` + "\n" +
+		`<span style="background-color:#1c1e24">  </span>` +
+		`<span style="color:#94a3b8;background-color:#1c1e24;font-weight:bold">Sessions</span>` + "\n" +
+		`</pre>`
+	if got != want {
+		t.Errorf("truecolor comma layout =\n%s\nwant:\n%s", got, want)
 	}
 }
 

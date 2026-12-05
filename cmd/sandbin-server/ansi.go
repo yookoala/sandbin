@@ -80,13 +80,18 @@ func parseANSI(s string) []ansiRun {
 		if j < len(s) && s[j] == '[' {
 			j++
 			start := j
-			for j < len(s) && (s[j] == ';' || (s[j] >= '0' && s[j] <= '9')) {
+			// ECMA-48 CSI: parameter (0x30-0x3f) and intermediate (0x20-0x2f) bytes,
+			// terminated by a final byte in 0x40-0x7e. Scanning 0x20-0x3f together also
+			// covers comma-separated RGB parameters like 38;2;94,234,212m.
+			for j < len(s) && s[j] >= 0x20 && s[j] <= 0x3f {
 				j++
 			}
-			if j < len(s) && s[j] == 'm' {
-				applySGR(&st, s[start:j])
+			if j < len(s) && s[j] >= 0x40 && s[j] <= 0x7e {
+				if s[j] == 'm' {
+					applySGR(&st, s[start:j])
+				}
+				j++
 			}
-			j++
 		}
 		// shortcut: escape sequences that are not SGR are dropped, not rendered.
 		i = j
@@ -99,9 +104,16 @@ func parseANSI(s string) []ansiRun {
 func applySGR(st *style, params string) {
 	parts := strings.Split(params, ";")
 	for i := 0; i < len(parts); i++ {
+		if parts[i] == "" {
+			*st = style{} // an empty parameter means reset
+			continue
+		}
+		if strings.ContainsRune(parts[i], ':') {
+			applyColonColor(st, parts[i])
+			continue
+		}
 		n, err := strconv.Atoi(parts[i])
 		if err != nil {
-			*st = style{} // an empty parameter means reset
 			continue
 		}
 		switch {
@@ -135,20 +147,86 @@ func applySGR(st *style, params string) {
 			st.bg = ""
 		case n >= 90 && n <= 97:
 			st.fg = xtermColor(n - 90 + 8)
+		case n >= 100 && n <= 107:
+			st.bg = xtermColor(n - 100 + 8)
 		case n == 38 || n == 48:
-			// shortcut: only 38;5;n and 48;5;n are supported, truecolor is not.
-			if i+2 < len(parts) && parts[i+1] == "5" {
-				if c, err := strconv.Atoi(parts[i+2]); err == nil && c >= 0 && c < 256 {
-					if n == 38 {
-						st.fg = xtermColor(c)
-					} else {
-						st.bg = xtermColor(c)
+			if i+1 >= len(parts) {
+				continue
+			}
+			var color string
+			switch parts[i+1] {
+			case "5":
+				if i+2 < len(parts) {
+					if c, err := strconv.Atoi(parts[i+2]); err == nil && c >= 0 && c < 256 {
+						color = xtermColor(c)
 					}
+					i += 2
+				} else {
+					i++
 				}
-				i += 2
+			case "2":
+				if i+2 < len(parts) && strings.ContainsRune(parts[i+2], ',') {
+					rgb := strings.Split(parts[i+2], ",")
+					if len(rgb) == 3 {
+						color, _ = parseRGB(rgb[0], rgb[1], rgb[2])
+					}
+					i += 2
+				} else if i+4 < len(parts) {
+					color, _ = parseRGB(parts[i+2], parts[i+3], parts[i+4])
+					i += 4
+				} else {
+					i = len(parts) - 1
+				}
+			}
+			if color != "" {
+				if n == 38 {
+					st.fg = color
+				} else {
+					st.bg = color
+				}
 			}
 		}
 	}
+}
+
+// applyColonColor interprets ITU T.416 colon-separated 256-color and truecolor
+// parameters such as 38:5:N, 38:2:R:G:B, or 38:2::R:G:B (and 48:... equivalents).
+func applyColonColor(st *style, part string) {
+	sub := strings.Split(part, ":")
+	if len(sub) < 3 || (sub[0] != "38" && sub[0] != "48") {
+		return
+	}
+	var color string
+	switch sub[1] {
+	case "5":
+		if c, err := strconv.Atoi(sub[2]); err == nil && c >= 0 && c < 256 {
+			color = xtermColor(c)
+		}
+	case "2":
+		if len(sub) >= 6 {
+			color, _ = parseRGB(sub[3], sub[4], sub[5])
+		} else if len(sub) == 5 {
+			color, _ = parseRGB(sub[2], sub[3], sub[4])
+		}
+	}
+	if color != "" {
+		if sub[0] == "38" {
+			st.fg = color
+		} else {
+			st.bg = color
+		}
+	}
+}
+
+func parseRGB(rs, gs, bs string) (string, bool) {
+	r, err1 := strconv.Atoi(rs)
+	g, err2 := strconv.Atoi(gs)
+	b, err3 := strconv.Atoi(bs)
+	if err1 != nil || err2 != nil || err3 != nil ||
+		r < 0 || r > 255 || g < 0 || g > 255 || b < 0 || b > 255 {
+		return "", false
+	}
+	return fmt.Sprintf("#%02x%02x%02x", r, g, b), true
 }
 
 // css renders the style as an inline style attribute value.
