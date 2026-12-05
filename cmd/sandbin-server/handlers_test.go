@@ -1533,6 +1533,120 @@ func TestPreviewRawOptOut(t *testing.T) {
 	}
 }
 
+// TestPreviewThemeOff pins the ?theme=false / ?theme=0 opt-out on both preview extensions:
+// theme=false (case-insensitive) and theme=0 omit the branded header and footer chrome while
+// keeping the rendered HTML, styling, and preview controls; every other value keeps the full
+// branded shell; ?raw=1 takes precedence over ?theme=false; and HEAD matches GET's
+// Content-Length.
+func TestPreviewThemeOff(t *testing.T) {
+	h := newTestServer(t, "test-key")
+	base := createTestBin(t, h, "test-key")
+
+	const mdBody = "# Notes\n\na *markdown* body\n"
+	const ansiBody = "\x1b[32mbuild ok\x1b[0m\n"
+	cases := []struct {
+		file    string
+		body    string
+		content string
+	}{
+		{"notes.md", mdBody, "<h1>Notes</h1>"},
+		{"report.ansi", ansiBody, `<pre class="ansi"><span style="color:#00aa00">build ok</span>`},
+	}
+
+	for _, tc := range cases {
+		if rec := put(t, h, base+tc.file, "test-key", tc.body); rec.Code != http.StatusCreated {
+			t.Fatalf("PUT %s = %d, want %d", tc.file, rec.Code, http.StatusCreated)
+		}
+
+		for _, query := range []string{"?theme=false", "?theme=False", "?theme=FALSE", "?theme=0"} {
+			rec := get(t, h, base+tc.file+query)
+			if rec.Code != http.StatusOK {
+				t.Errorf("GET %s%s = %d, want %d", tc.file, query, rec.Code, http.StatusOK)
+				continue
+			}
+			if ct := rec.Header().Get("Content-Type"); ct != "text/html; charset=utf-8" {
+				t.Errorf("GET %s%s Content-Type = %q, want text/html; charset=utf-8", tc.file, query, ct)
+			}
+			page := rec.Body.String()
+			for _, want := range []string{
+				"<!doctype html>",
+				"<main>",
+				`<div class="preview-rendered">`,
+				tc.content,
+				`href="?raw=1"`,
+			} {
+				if !strings.Contains(page, want) {
+					t.Errorf("GET %s%s missing %q in:\n%s", tc.file, query, want, page)
+				}
+			}
+			for _, forbid := range []string{
+				`<header class="page-head">`,
+				`<footer class="site-footer">`,
+				"Powered by Sandbin",
+			} {
+				if strings.Contains(page, forbid) {
+					t.Errorf("GET %s%s unexpectedly contains %q in:\n%s", tc.file, query, forbid, page)
+				}
+			}
+		}
+
+		for _, query := range []string{"", "?theme", "?theme=", "?theme=1", "?theme=true"} {
+			rec := get(t, h, base+tc.file+query)
+			if rec.Code != http.StatusOK {
+				t.Errorf("GET %s%s = %d, want %d", tc.file, query, rec.Code, http.StatusOK)
+				continue
+			}
+			if ct := rec.Header().Get("Content-Type"); ct != "text/html; charset=utf-8" {
+				t.Errorf("GET %s%s Content-Type = %q, want text/html; charset=utf-8", tc.file, query, ct)
+			}
+			page := rec.Body.String()
+			for _, want := range []string{
+				`<header class="page-head">`,
+				`<footer class="site-footer">`,
+				"Powered by Sandbin",
+			} {
+				if !strings.Contains(page, want) {
+					t.Errorf("GET %s%s missing %q in:\n%s", tc.file, query, want, page)
+				}
+			}
+		}
+
+		// ?raw=1 takes precedence over ?theme=false.
+		rawRec := get(t, h, base+tc.file+"?raw=1&theme=false")
+		if rawRec.Code != http.StatusOK {
+			t.Errorf("GET %s?raw=1&theme=false = %d, want %d", tc.file, rawRec.Code, http.StatusOK)
+		}
+		if ct := rawRec.Header().Get("Content-Type"); ct != "text/plain; charset=utf-8" {
+			t.Errorf("GET %s?raw=1&theme=false Content-Type = %q, want text/plain; charset=utf-8", tc.file, ct)
+		}
+		if cd := rawRec.Header().Get("Content-Disposition"); cd != "attachment; filename*=UTF-8''"+tc.file {
+			t.Errorf("GET %s?raw=1&theme=false Content-Disposition = %q, want attachment; filename*=UTF-8''%s", tc.file, cd, tc.file)
+		}
+		if rawRec.Body.String() != tc.body {
+			t.Errorf("GET %s?raw=1&theme=false body = %q, want %q", tc.file, rawRec.Body.String(), tc.body)
+		}
+
+		// HEAD with ?theme=false matches GET's Content-Length and sends no body.
+		getRec := get(t, h, base+tc.file+"?theme=false")
+		headReq := httptest.NewRequest(http.MethodHead, base+tc.file+"?theme=false", nil)
+		headRec := httptest.NewRecorder()
+		h.ServeHTTP(headRec, headReq)
+		if headRec.Code != http.StatusOK {
+			t.Errorf("HEAD %s?theme=false = %d, want %d", tc.file, headRec.Code, http.StatusOK)
+		}
+		if ct := headRec.Header().Get("Content-Type"); ct != "text/html; charset=utf-8" {
+			t.Errorf("HEAD %s?theme=false Content-Type = %q, want text/html; charset=utf-8", tc.file, ct)
+		}
+		if headRec.Body.Len() != 0 {
+			t.Errorf("HEAD %s?theme=false wrote %d bytes, want 0", tc.file, headRec.Body.Len())
+		}
+		wantLen := strconv.Itoa(getRec.Body.Len())
+		if gotLen := headRec.Header().Get("Content-Length"); gotLen != wantLen {
+			t.Errorf("HEAD %s?theme=false Content-Length = %q, want %q", tc.file, gotLen, wantLen)
+		}
+	}
+}
+
 // TestJavaScriptAndCSSContentTypes verifies that common web assets (.js, .mjs, .css, .json)
 // resolve to their standard MIME types via mime.TypeByExtension (case-insensitively), while
 // unmapped extensions fall back to application/octet-stream when carrying a NUL byte (as

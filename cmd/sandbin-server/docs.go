@@ -458,6 +458,17 @@ const docsBreadcrumb = "<nav class=\"breadcrumb\" aria-label=\"Breadcrumb\"><a h
 // <main> that fills the viewport, and the powered-by footer naming this build's version and
 // carrying the theme toggle at its right-most corner.
 func docShell(title, bodyHTML, breadcrumb string) string {
+	return renderShell(title, bodyHTML, breadcrumb, true)
+}
+
+// docShellChromeless wraps one rendered body in the same HTML document, styling, and scripts
+// as docShell without the site header, breadcrumb, or footer chrome — used by .md and .ansi
+// previews when ?theme=false or ?theme=0 is requested for embedding in HTML iframes.
+func docShellChromeless(title, bodyHTML string) string {
+	return renderShell(title, bodyHTML, "", false)
+}
+
+func renderShell(title, bodyHTML, breadcrumb string, chrome bool) string {
 	var b strings.Builder
 	b.WriteString("<!doctype html>\n<html lang=\"en\">\n<head>\n")
 	b.WriteString("<meta charset=\"utf-8\">\n")
@@ -467,12 +478,16 @@ func docShell(title, bodyHTML, breadcrumb string) string {
 	b.WriteString("<style>\n" + brandCSS + "</style>\n")
 	b.WriteString("<script>\n" + themeScript + "</script>\n")
 	b.WriteString("</head>\n<body>\n")
-	b.WriteString(docHead())
-	b.WriteString(breadcrumb)
+	if chrome {
+		b.WriteString(docHead())
+		b.WriteString(breadcrumb)
+	}
 	b.WriteString("<main>\n")
 	b.WriteString(bodyHTML)
 	b.WriteString("</main>\n")
-	b.WriteString("<footer class=\"site-footer\">Powered by Sandbin | version: " + version.String() + themeToggleButton + "</footer>\n")
+	if chrome {
+		b.WriteString("<footer class=\"site-footer\">Powered by Sandbin | version: " + version.String() + themeToggleButton + "</footer>\n")
+	}
 	b.WriteString(docCopyJS)
 	b.WriteString("</body>\n</html>\n")
 	return b.String()
